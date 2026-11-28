@@ -42,7 +42,7 @@ npm run lint
 npm run build
 ```
 
-The app is built for the `/travelator/` folder (`base` in `vite.config.js`). It goes live through the travel blog: the blog's deploy workflow in [adarshnair01/travel](https://github.com/adarshnair01/travel) checks out this repo, builds it and publishes it at adarshnair.in/travelator/. The blog rebuilds every day at 00:15 UTC, so a push here is live by the next day; run the blog's "Deploy site" workflow to publish sooner.
+The app is built for the `/travelator/` folder (`base` in `vite.config.js`). Pushing to `main` builds `dist/` and publishes it to the `gh-pages` branch (`.github/workflows/deploy.yml`), serving the site at https://adarshnair.in/travelator/. In the repo's Settings → Pages, set the source to the `gh-pages` branch.
 
 Pushes and pull requests here run lint and build (`.github/workflows/check.yml`).
 
