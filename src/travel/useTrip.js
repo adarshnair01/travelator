@@ -315,7 +315,7 @@ export default function useTrip() {
         for (const g of groups) {
             if (cancelled.current) break;
             show(groups, names);
-            names.push(await reverseLookup(g.anchor.lat, g.anchor.lng));
+            names.push(await reverseLookup(g.anchor.lat, g.anchor.lng, undefined, { nearby: true }));
             state.done += 1;
         }
         if (cancelled.current) { items.forEach(releaseMedia); setProgress(null); return false; }
