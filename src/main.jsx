@@ -20,10 +20,10 @@ class ErrorBoundary extends Component {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="max-w-md space-y-4 text-center">
-          <h1 className="font-display text-2xl font-bold">Travelator couldn&apos;t start</h1>
-          <p className="text-text-muted">Please reload the page. If it keeps happening, the message below says what went wrong.</p>
-          <pre className="whitespace-pre-wrap break-words rounded-xl bg-night-card p-3 text-left text-xs text-frost">{String(error?.message || error)}</pre>
-          <button type="button" onClick={() => window.location.reload()} className="rounded-full bg-holly px-5 py-2 font-bold text-snow hover:bg-holly-deep">Reload</button>
+          <h1 className="text-2xl font-bold">Travelator couldn&apos;t start</h1>
+          <p className="text-muted">Please reload the page. If it keeps happening, the message below says what went wrong.</p>
+          <pre className="whitespace-pre-wrap break-words rounded-xl bg-white p-3 text-left text-xs text-ink-2 shadow-card">{String(error?.message || error)}</pre>
+          <button type="button" onClick={() => window.location.reload()} className="rounded-full bg-sea px-5 py-2 font-bold text-white hover:bg-sea-deep">Reload</button>
         </div>
       </div>
     )

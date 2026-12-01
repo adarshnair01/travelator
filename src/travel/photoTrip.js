@@ -1,4 +1,4 @@
-// Build a trip from a batch of photos, using the location and time phones save
+// Build a trip from a batch of photos and clips, using the location and time phones save
 // inside each photo (EXIF). Everything is read on the device; nothing is uploaded.
 import { distanceKm, TIMING } from './geo';
 
@@ -25,9 +25,11 @@ export async function readPhotoInfo(file) {
 }
 
 /**
- * Group photos into stops in the order they were taken.
- * photos: [{ lat, lng, time, ... }] (all with a location).
- * Returns stops: [{ lat, lng, photos: [...], wayPhotos: [...] }].
+ * Group photos and clips into stops in the order they were taken.
+ * photos: [{ kind, lat, lng, time, ... }] (all with a location).
+ * Returns stops: [{ lat, lng, anchor, photos, spare, wayPhotos }]: up to four
+ * picked items spread over the visit, the rest kept as spare so they can be
+ * swapped in later.
  * A single photo taken between two stops (on a highway, from a train window)
  * becomes a photo on the way to the next stop instead of a stop of its own.
  */
@@ -49,7 +51,7 @@ export function groupIntoStops(photos) {
     const stops = [];
     let pendingWay = [];
     groups.forEach((g, i) => {
-        const lone = g.members.length === 1 && i > 0 && i < groups.length - 1;
+        const lone = g.members.length === 1 && g.members[0].kind !== 'video' && i > 0 && i < groups.length - 1;
         if (lone && stops.length) {
             pendingWay.push(g.members[0]);
             return;
@@ -61,13 +63,15 @@ export function groupIntoStops(photos) {
     return stops.map((s) => {
         // Name the stop after the photo closest to its centre
         const anchor = s.members.reduce((best, p) => (distanceKm(s, p) < distanceKm(s, best) ? p : best), s.members[0]);
+        const photos = pickEvenly(s.members, TIMING.maxPhotos);
+        const wayPhotos = pickEvenly(s.way, TIMING.maxWayPhotos);
         return {
             lat: s.lat,
             lng: s.lng,
             anchor,
-            photos: pickEvenly(s.members, TIMING.maxPhotos),
-            extra: s.members.length - Math.min(s.members.length, TIMING.maxPhotos) + Math.max(0, s.way.length - TIMING.maxWayPhotos),
-            wayPhotos: pickEvenly(s.way, TIMING.maxWayPhotos),
+            photos,
+            spare: [...s.members, ...s.way].filter((p) => !photos.includes(p) && !wayPhotos.includes(p)),
+            wayPhotos,
         };
     });
 }
@@ -84,7 +88,8 @@ export const guessMode = (km) => (km > 600 ? 'flight' : 'car');
 
 /**
  * Place photos with a time but no location: each goes to the stop whose photos
- * were taken closest in time, if it has room. Returns the photos left over.
+ * were taken closest in time (as a spare if its four are picked). Returns the
+ * photos left over.
  */
 export function placeByTime(stops, unlocated) {
     const left = [];
@@ -97,8 +102,9 @@ export function placeByTime(stops, unlocated) {
             });
         });
         // Only within a day of a located photo, and only if the stop has room
-        if (best && gap < 24 * 3600 * 1000 && best.photos.length < TIMING.maxPhotos) best.photos.push(p);
-        else left.push(p);
+        if (!best || gap >= 24 * 3600 * 1000) left.push(p);
+        else if (best.photos.length < TIMING.maxPhotos) best.photos.push(p);
+        else best.spare.push(p);
     });
     stops.forEach((s) => s.photos.sort((a, b) => (a.time ?? 0) - (b.time ?? 0)));
     return left;

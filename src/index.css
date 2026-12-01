@@ -4,24 +4,60 @@
 
 @layer base {
   body {
-    @apply bg-night text-snow font-sans;
+    @apply bg-canvas text-ink font-sans antialiased;
   }
   :focus-visible {
-    outline: 2px solid #f0c34e;
+    outline: 2px solid #1f7a99;
     outline-offset: 3px;
   }
 }
 
 /* Stop names on the editor map */
 .leaflet-tooltip.stop-label {
-  background: #0a1324;
-  color: #f4f7fc;
-  border: 1px solid rgba(169, 212, 245, 0.35);
-  border-radius: 999px;
-  padding: 2px 10px;
-  font: 700 12px "Nunito", system-ui, sans-serif;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  background: #ffffff;
+  color: #101828;
+  border: 1px solid #e4e7ec;
+  border-radius: 8px;
+  padding: 3px 9px;
+  font: 600 12px "DM Sans", system-ui, sans-serif;
+  box-shadow: 0 2px 8px rgba(16, 24, 40, 0.12);
 }
 .leaflet-tooltip.stop-label::before {
   display: none;
+}
+.leaflet-container {
+  font-family: "DM Sans", system-ui, sans-serif;
+}
+
+/* Start page background: dotted routes, a plane, drifting layers */
+@keyframes tv-drift { from { transform: translateX(0) } to { transform: translateX(-50%) } }
+@keyframes tv-fly { from { offset-distance: 0% } to { offset-distance: 100% } }
+@keyframes tv-pulse { 0%, 100% { transform: scale(1); opacity: .9 } 50% { transform: scale(1.6); opacity: 0 } }
+@keyframes tv-dash { to { stroke-dashoffset: -240 } }
+.tv-far { animation: tv-drift 140s linear infinite }
+.tv-mid { animation: tv-drift 90s linear infinite }
+.tv-near { animation: tv-drift 55s linear infinite }
+.tv-route { stroke-dasharray: 2 12; animation: tv-dash 6s linear infinite }
+.tv-plane { offset-path: path('M-80 620 C 320 380, 760 200, 1180 260 S 1700 120, 1900 60'); offset-rotate: auto; animation: tv-fly 22s linear infinite }
+.tv-ping { transform-box: fill-box; transform-origin: center; animation: tv-pulse 2.6s ease-out infinite }
+
+/* Reading view: pins drop in, the route draws itself */
+@keyframes rd-drop { 0% { opacity: 0; transform: translateY(-24px) } 70% { opacity: 1; transform: translateY(3px) } 100% { opacity: 1; transform: translateY(0) } }
+@keyframes rd-bar { from { background-position: 0 0 } to { background-position: 40px 0 } }
+@keyframes rd-fly { 0% { transform: translate(0,0) rotate(-8deg); opacity: 0 } 15% { opacity: 1 } 70% { transform: translate(150px,-18px) rotate(6deg); opacity: 1 } 100% { transform: translate(190px,-18px) rotate(6deg); opacity: 0 } }
+.rd-pin { transform-box: fill-box; transform-origin: center bottom; animation: rd-drop .6s ease-out both }
+.rd-bar { background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.22) 0 10px, transparent 10px 20px); background-size: 40px 40px; animation: rd-bar 1s linear infinite }
+.rd-fly { animation: rd-fly 2.6s ease-in-out infinite }
+.rd-route { transition: d .5s ease }
+
+/* Picture cards on the start page */
+.tv-card { transition: transform .25s ease, box-shadow .25s ease }
+.tv-card:hover { transform: translateY(-4px) }
+.tv-card .tv-art { transition: transform .4s ease }
+.tv-card:hover .tv-art { transform: scale(1.04) }
+.tv-card .tv-go { transition: transform .25s ease }
+.tv-card:hover .tv-go { transform: translateX(4px) }
+
+@media (prefers-reduced-motion: reduce) {
+  [class*="tv-"], [class*="rd-"] { animation: none !important; transition: none !important }
 }

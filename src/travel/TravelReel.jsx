@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import { AbsoluteFill, Img, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, Img, Sequence, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
+import { Video } from '@remotion/media';
 import { geoMercator, geoPath, geoGraticule10 } from 'd3-geo';
 import { Plane, TrainFront, Car, Motorbike, Bus, Ship, MapPin, Camera } from 'lucide-react';
 import {
-    REEL, MODES, TIMING, buildTimeline, cameraAt, segmentAt, legProgress, legPath,
+    REEL, MODES, TIMING, mediaFrames, buildTimeline, cameraAt, segmentAt, legProgress, legPath,
     toPathD, headingDeg, project, clamp01, pointBack, wayPhotoAt, wayPoint,
 } from './geo';
 import { getWorld } from './world';
@@ -578,12 +579,16 @@ const PlaceTitle = ({ stop, number, appear }) => {
     );
 };
 
-const PhotoCard = ({ src, local, index, total }) => {
+// A photo or clip at a stop. Clips play muted from their start, inside a Sequence
+// so their own time starts when the card does.
+const PhotoCard = ({ item, local, start, index, total }) => {
     // local: frames since this photo started
     const { fps } = useVideoConfig();
     const enter = spring({ frame: local, fps, config: { damping: 14, mass: 0.8 } });
     const tilt = index % 2 === 0 ? -3 : 3;
-    const zoom = interpolate(local, [0, TIMING.perPhoto * 2], [1, 1.12], { extrapolateRight: 'clamp' });
+    const video = typeof item === 'object' && item.video;
+    const src = typeof item === 'object' ? item.src : item;
+    const zoom = video ? 1 : interpolate(local, [0, TIMING.perPhoto * 2], [1, 1.12], { extrapolateRight: 'clamp' });
     return (
         <div style={{
             position: 'absolute', left: 130, top: 760, width: 820, padding: 22, paddingBottom: 26,
@@ -591,7 +596,18 @@ const PhotoCard = ({ src, local, index, total }) => {
             transform: `translateY(${(1 - enter) * 700}px) rotate(${tilt * enter}deg)`,
         }}>
             <div style={{ width: 776, height: 800, overflow: 'hidden', borderRadius: 8, background: '#ddd' }}>
-                <Img src={src} style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${zoom})` }} />
+                {video ? (
+                    // The clip plays for its slot, then its last frame stays while the card leaves
+                    local < Math.min(item.frames || Infinity, mediaFrames(item)) || !item.last ? (
+                        <Sequence from={start} durationInFrames={Math.min(item.frames || Infinity, mediaFrames(item))} layout="none">
+                            <Video src={src} muted objectFit="cover" style={{ width: '100%', height: '100%' }} />
+                        </Sequence>
+                    ) : (
+                        <Img src={item.last} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    )
+                ) : (
+                    <Img src={src} style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${zoom})` }} />
+                )}
             </div>
             <div style={{ marginTop: 14, color: '#2b1d14', fontFamily: FONT, fontSize: 28, fontWeight: 700, textAlign: 'right' }}>
                 {index + 1} / {total}
@@ -734,14 +750,17 @@ export const TravelReel = ({ title = 'My trip', stops = [], theme }) => {
         const stop = timeline.stops[seg.index];
         const local = frame - seg.start;
         const appear = clamp01(local / 12) * (1 - clamp01((local - (seg.dur - 10)) / 10));
-        const photoIndex = Math.floor((local - TIMING.stopBase * 0.4) / TIMING.perPhoto);
+        // Each photo or clip starts after the ones before it; show the current one over the previous
+        const starts = [];
+        seg.photos.reduce((at, p) => { starts.push(at); return at + mediaFrames(p); }, TIMING.stopBase * 0.4);
+        let photoIndex = -1;
+        starts.forEach((at, k) => { if (local >= at) photoIndex = k; });
         stopOverlay = (
             <>
                 <PlaceTitle stop={stop} number={seg.index + 1} appear={appear} />
-                {seg.photos.map((src, k) => {
+                {seg.photos.map((item, k) => {
                     if (k > photoIndex || k < photoIndex - 1) return null;
-                    const startAt = TIMING.stopBase * 0.4 + k * TIMING.perPhoto;
-                    return <PhotoCard key={k} src={src} local={local - startAt} index={k} total={seg.photos.length} />;
+                    return <PhotoCard key={k} item={item} local={local - starts[k]} start={seg.start + starts[k]} index={k} total={seg.photos.length} />;
                 })}
             </>
         );

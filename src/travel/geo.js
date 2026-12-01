@@ -102,11 +102,18 @@ export const TIMING = {
     intro: 75,
     stopBase: 45,
     perPhoto: 48,
-    maxPhotos: 4,
+    maxPhotos: 4, // photos and clips together
+    maxClip: 120, // a clip plays for at most 4 seconds
     wayPhoto: 54, // pause on a leg for each photo taken on the way
     maxWayPhotos: 3,
     outro: 120,
 };
+
+// How long one photo or clip shows at a stop. Items are photo URLs or
+// { src, video, frames } for clips (frames: the clip's own length at REEL.fps).
+export const mediaFrames = (item) => (item && typeof item === 'object' && item.video
+    ? Math.max(TIMING.perPhoto, Math.min(TIMING.maxClip, Math.round(item.frames || TIMING.maxClip)))
+    : TIMING.perPhoto);
 
 export const legFrames = (km) => Math.round(Math.min(150, 66 + 32 * Math.log10(1 + km / 20)));
 
@@ -156,7 +163,8 @@ export function buildTimeline(rawStops) {
             cy: mercY(stop.lat) + (stopY - REEL.height / 2) / scale,
             scale,
         };
-        push({ type: 'stop', index: i, photos, kmBefore: travelled, dur: TIMING.stopBase + TIMING.perPhoto * photos.length, cam: stopCam });
+        const mediaDur = photos.reduce((n, p) => n + mediaFrames(p), 0);
+        push({ type: 'stop', index: i, photos, kmBefore: travelled, dur: TIMING.stopBase + mediaDur, cam: stopCam });
     });
 
     push({ type: 'outro', dur: TIMING.outro, cam: overview });

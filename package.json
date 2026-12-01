@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@remotion/media": "^4.0.546",
     "@remotion/player": "^4.0.546",
     "@remotion/web-renderer": "^4.0.546",
     "d3-geo": "^3.1.2",
