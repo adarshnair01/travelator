@@ -1,17 +1,19 @@
 // Design your reel: a live preview and tabs for the style presets, size and layout,
-// how photos arrive, font and place tags, frames and extras.
+// how photos arrive, font and place tags, frames, extras and music.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Player } from '@remotion/player';
 import {
-    ArrowLeft, ArrowRight, Film, Image as ImageIcon, Loader2, SlidersHorizontal, Square, Star, Type,
+    ArrowLeft, ArrowRight, Film, Image as ImageIcon, Loader2, Music, SlidersHorizontal, Square, Star, Type,
 } from 'lucide-react';
 import { TravelReel } from './TravelReel';
 import { REEL, buildTimeline, makeView, SIZES } from './geo';
 import { loadWorld } from './world';
 import { ENTRANCES, FONTS, PHOTO_FRAMES, PRESETS, STORY_FRAMES, TAGS, presetOf, summaryOf } from './design';
 import { reelStops, samplePhoto } from './reelInput';
+import { MAX_SONG_MB, bestStart, decodeAudio, fmtTime, reelSound } from './soundModel';
 import Logo from './ui/Logo';
 import Stepper from './ui/Stepper';
+import SongPart from './ui/SongPart';
 
 const TABS = [
     { key: 'styles', label: 'Styles', icon: Star },
@@ -20,6 +22,7 @@ const TABS = [
     { key: 'text', label: 'Text', icon: Type },
     { key: 'frame', label: 'Frame', icon: Film },
     { key: 'extras', label: 'Extras', icon: SlidersHorizontal },
+    { key: 'sound', label: 'Music', icon: Music },
 ];
 
 const ring = (on) => (on ? 'border-2 border-sea shadow-[0_0_0_4px_#e6f4f8]' : 'border border-line hover:border-line-2');
@@ -43,6 +46,14 @@ const Toggle = ({ on, onClick, label, note }) => (
             <span className={`absolute left-0.5 top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow transition-transform ${on ? 'translate-x-[18px]' : ''}`} />
         </span>
     </button>
+);
+
+const Slider = ({ label, value, onChange, text, note }) => (
+    <label className="flex flex-col gap-1">
+        <span className="flex justify-between text-[13px] font-bold">{label}<span className="font-semibold text-muted">{text ?? `${value}%`}</span></span>
+        <input type="range" min="0" max="100" value={value} onChange={(e) => onChange(+e.target.value)} className="w-full accent-[#1f7a99]" />
+        {note && <span className="text-[11.5px] text-muted">{note}</span>}
+    </label>
 );
 
 // Mini pictures of each frame style
@@ -76,11 +87,13 @@ const TAG_SAMPLE = {
     label: 'rounded-[2px] bg-[#f0c34e] px-2 py-1 text-ink -rotate-2 shadow',
 };
 
-export default function DesignView({ trip, design, setDesign, onBack, onNext, onHome }) {
+export default function DesignView({ trip, design, setDesign, sound, setSound, onBack, onNext, onHome }) {
     const { title, setTitle, stops, routes, keys, fromPhotos } = trip;
     const [tab, setTab] = useState('styles');
     const [ready, setReady] = useState(false);
     const [error, setError] = useState('');
+    const [busy, setBusy] = useState(''); // reading a song
+    const musicInput = useRef(null);
     const playerRef = useRef(null);
     const fps = REEL.fps;
     const d = design;
@@ -98,7 +111,35 @@ export default function DesignView({ trip, design, setDesign, onBack, onNext, on
     const rStops = useMemo(() => reelStops(stops, routes, keys), [stops, routes, keys]);
     const timeline = useMemo(() => buildTimeline(rStops, { view, intro: d.intro }), [rStops, view, d.intro]);
     const duration = timeline.durationInFrames;
-    const inputProps = useMemo(() => ({ title, stops: rStops, design: d }), [title, rStops, d]);
+    const reelSec = duration / fps;
+    const rSound = useMemo(() => reelSound(sound, reelSec), [sound, reelSec]);
+    const inputProps = useMemo(() => ({ title, stops: rStops, design: d, sound: rSound }), [title, rStops, d, rSound]);
+
+    // ---- Music ----
+    const setS = (patch) => setSound({ ...sound, ...patch });
+    const addMusicFile = async (file) => {
+        if (!file) return;
+        setError('');
+        if (file.size > MAX_SONG_MB * 1024 * 1024) {
+            setError(`That song is over ${MAX_SONG_MB} MB. Choose a smaller file (an MP3 of a few minutes is usually 3 to 5 MB).`);
+            return;
+        }
+        setBusy('Reading the song…');
+        try {
+            const { dur, peaks } = await decodeAudio(file);
+            if (sound.music) URL.revokeObjectURL(sound.music.url);
+            const music = { url: URL.createObjectURL(file), name: file.name, dur, peaks };
+            setSound({ ...sound, music, start: bestStart(peaks, dur, Math.min(dur, reelSec)) });
+        } catch {
+            setError('That file could not be read as audio. Try an MP3, M4A or WAV.');
+        } finally {
+            setBusy('');
+        }
+    };
+    const removeMusic = () => {
+        URL.revokeObjectURL(sound.music.url);
+        setSound({ ...sound, music: null, start: 0 });
+    };
 
     // ---- Layout of the preview ----
     const vertical = d.size === 'v';
@@ -247,10 +288,44 @@ export default function DesignView({ trip, design, setDesign, onBack, onNext, on
                 <Toggle on={d.outro} onClick={() => set({ outro: !d.outro })} label="Ending with best shots" note="The first photo of each stop on the last screen" />
             </div>
         ),
+        sound: (
+            <div className="flex flex-col gap-3.5">
+                <input ref={musicInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg" className="hidden" onChange={(e) => { addMusicFile(e.target.files?.[0]); e.target.value = ''; }} />
+                <H note={`Up to ${MAX_SONG_MB} MB`}>MUSIC</H>
+                {!sound.music ? (
+                    <button
+                        type="button"
+                        onClick={() => musicInput.current?.click()}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => { e.preventDefault(); addMusicFile(e.dataTransfer.files?.[0]); }}
+                        className="flex flex-col items-center gap-1.5 rounded-[14px] border-[1.5px] border-dashed border-[#b2ccd6] bg-[#f6fafb] px-3 py-5 text-sea-deep"
+                    >
+                        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sea text-white"><Music size={20} aria-hidden="true" /></span>
+                        <span className="text-[15px] font-extrabold text-ink">Add a song</span>
+                        <span className="text-xs text-muted">Drop an MP3, M4A or WAV here, or choose one</span>
+                    </button>
+                ) : (
+                    <>
+                        <div className="flex items-center gap-3 rounded-[14px] border border-line px-3 py-2.5">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-sea-soft text-sea"><Music size={20} aria-hidden="true" /></span>
+                            <span className="flex min-w-0 flex-1 flex-col"><span className="truncate text-sm font-extrabold">{sound.music.name}</span><span className="text-xs text-muted">{fmtTime(sound.music.dur)}</span></span>
+                            <button type="button" onClick={() => musicInput.current?.click()} className="text-xs font-bold text-sea">Replace</button>
+                            <button type="button" onClick={removeMusic} className="text-xs font-bold text-danger">Remove</button>
+                        </div>
+                        <H>PART OF THE SONG</H>
+                        <SongPart sound={sound} reelSec={reelSec} onStart={(start) => setS({ start })} />
+                        <Slider label="Music volume" value={sound.mvol} onChange={(v) => setS({ mvol: v })} />
+                        <Toggle on={sound.fadeIn} onClick={() => setS({ fadeIn: !sound.fadeIn })} label="Fade in" note="Over the first 2 seconds" />
+                        <Toggle on={sound.fadeOut} onClick={() => setS({ fadeOut: !sound.fadeOut })} label="Fade out" note="Over the last 2 seconds" />
+                    </>
+                )}
+            </div>
+        ),
     };
 
     const notes = (
         <>
+            {busy && <p className="m-0 flex items-center gap-2 text-sm text-ink-3" aria-live="polite"><Loader2 size={16} className="animate-spin" aria-hidden="true" />{busy}</p>}
             {error && <p role="alert" className="m-0 rounded-xl bg-[#fef3f2] p-3 text-sm text-danger">{error}</p>}
         </>
     );
