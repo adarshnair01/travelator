@@ -136,7 +136,7 @@ export function MediaView({ item, local, start, look = 'natural', entrance = 'zo
         const lead = entrance === 'drop' ? DROP_FRAMES : 0;
         main = local < slot || !item.last ? (
             <Sequence from={start + lead} durationInFrames={Math.max(1, slot - lead)} layout="none">
-                <Video src={src} muted={!clipVolume} volume={clipVolume || undefined} objectFit={fit} style={{ width: '100%', height: '100%', transform, filter }} />
+                <Video src={src} trimBefore={item.trimBefore || 0} muted={!clipVolume} volume={clipVolume || undefined} objectFit={fit} style={{ width: '100%', height: '100%', transform, filter }} />
             </Sequence>
         ) : picture(item.last);
     } else {

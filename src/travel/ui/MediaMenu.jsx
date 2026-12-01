@@ -2,7 +2,7 @@
 // way, make it the cover, or delete it. A menu under the photo on wide screens,
 // a sheet from the bottom on phones. Also the picker for swapping a stop's four.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, Check, Image as ImageIcon, Play, Route, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, Check, Image as ImageIcon, Play, Route, Scissors, Trash2, X } from 'lucide-react';
 
 const useWide = () => {
     const [wide, setWide] = useState(() => window.matchMedia('(min-width: 768px)').matches);
@@ -46,7 +46,7 @@ const Row = ({ icon: Icon, children, danger, onClick, tint }) => (
     </button>
 );
 
-export function MediaMenu({ item, anchor, heading, targets, onMove, wayTo, onWay, onCover, onDelete, onClose }) {
+export function MediaMenu({ item, anchor, heading, targets, onMove, wayTo, onWay, onCover, onSection, onDelete, onClose }) {
     const wide = useWide();
     const box = useRef(null);
     useEscape(onClose);
@@ -100,6 +100,7 @@ export function MediaMenu({ item, anchor, heading, targets, onMove, wayTo, onWay
             <div className={`flex flex-col ${targets.length ? 'mt-1 border-t border-[#f2f4f7] pt-1' : ''}`}>
                 {wayTo && <Row icon={Route} tint="text-sea" onClick={onWay}>Show it on the way to {wayTo}</Row>}
                 {onCover && <Row icon={ImageIcon} onClick={onCover}>Use as cover</Row>}
+                {onSection && <Row icon={Scissors} onClick={onSection}>Choose the 5 seconds</Row>}
                 <Row icon={Trash2} danger onClick={onDelete}>Delete {item.kind === 'video' ? 'clip' : 'photo'}</Row>
             </div>
         </>

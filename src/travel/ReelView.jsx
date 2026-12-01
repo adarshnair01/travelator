@@ -40,11 +40,11 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
     const other = design.size === 'v' ? 'w' : 'v';
 
     const rStops = useMemo(() => reelStops(stops, routes, keys), [stops, routes, keys]);
-    const rSound = useMemo(() => reelSound(sound), [sound]);
-    const inputFor = (size) => ({ title, stops: rStops, design: { ...design, size }, sound: rSound });
-    const inputProps = useMemo(() => ({ title, stops: rStops, design, sound: rSound }), [title, rStops, design, rSound]);
+    const inputFor = (size) => ({ title, stops: rStops, design: { ...design, size }, sound: reelSound(sound, durationFor(size) / REEL.fps) });
     const durationFor = (size) => buildTimeline(rStops, { view: makeView(size, design.layout), intro: design.intro }).durationInFrames;
     const duration = useMemo(() => buildTimeline(rStops, { view: makeView(design.size, design.layout), intro: design.intro }).durationInFrames, [rStops, design]);
+    const rSound = useMemo(() => reelSound(sound, duration / REEL.fps), [sound, duration]);
+    const inputProps = useMemo(() => ({ title, stops: rStops, design, sound: rSound }), [title, rStops, design, rSound]);
     const photos = stops.reduce((n, s) => n + s.media.filter((m) => m.kind === 'photo').length, 0);
     const clips = stops.reduce((n, s) => n + s.media.filter((m) => m.kind === 'video').length, 0);
 
@@ -145,7 +145,7 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
                             <button type="button" onClick={onBack} className="flex items-center gap-1 text-[13px] font-bold text-sea"><Pencil size={14} aria-hidden="true" /> Change</button>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                            {[...summaryOf(design), ...(sound.music ? [`Music: ${sound.music.name}`] : []), ...(sound.takes.length ? [`${sound.takes.length} voice-over ${sound.takes.length === 1 ? 'take' : 'takes'}`] : [])].map((x) => (
+                            {[...summaryOf(design), ...(sound.music ? [`Music: ${sound.music.name}`] : [])].map((x) => (
                                 <span key={x} className="max-w-full truncate rounded-full bg-[#f2f4f7] px-2.5 py-1 text-xs font-bold text-ink-2">{x}</span>
                             ))}
                         </div>

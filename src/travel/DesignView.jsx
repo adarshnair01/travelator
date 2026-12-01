@@ -1,6 +1,6 @@
 // Design your reel: a live preview and tabs for the style presets, size and layout,
 // map style, photo look and entrance, font and place tags, frames, extras and sound.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Player } from '@remotion/player';
 import {
     ArrowLeft, ArrowRight, Film, Image as ImageIcon, Loader2, Map as MapIcon, Mic, Music, SlidersHorizontal,
@@ -14,10 +14,10 @@ import { ENTRANCES, FONTS, LOOKS, PHOTO_FRAMES, PRESETS, STORY_FRAMES, TAGS, pre
 import { LookFilters } from './reelParts';
 import { lookFilter } from './reelStyle';
 import { reelStops, samplePhoto } from './reelInput';
-import { addTake, decodeAudio, fmtTime, reelSound, withMusic, withoutMusic } from './soundModel';
+import { MAX_SONG_MB, bestStart, decodeAudio, fmtTime, reelSound } from './soundModel';
 import Logo from './ui/Logo';
 import Stepper from './ui/Stepper';
-import SoundTimeline from './ui/SoundTimeline';
+import SongPart from './ui/SongPart';
 
 const TABS = [
     { key: 'styles', label: 'Styles', icon: Star },
@@ -103,31 +103,14 @@ const TAG_SAMPLE = {
     label: 'rounded-[2px] bg-[#f0c34e] px-2 py-1 text-ink -rotate-2 shadow',
 };
 
-const useWide = () => {
-    const [wide, setWide] = useState(() => window.matchMedia('(min-width: 768px)').matches);
-    useEffect(() => {
-        const mq = window.matchMedia('(min-width: 768px)');
-        const on = () => setWide(mq.matches);
-        mq.addEventListener('change', on);
-        return () => mq.removeEventListener('change', on);
-    }, []);
-    return wide;
-};
-
 export default function DesignView({ trip, design, setDesign, sound, setSound, onBack, onNext, onHome }) {
     const { title, setTitle, stops, routes, keys, fromPhotos } = trip;
     const [tab, setTab] = useState('styles');
-    const wideScreen = useWide();
     const [ready, setReady] = useState(false);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(''); // reading a song or a take
-    const [frame, setFrame] = useState(0);
-    const [playing, setPlaying] = useState(false);
-    const [recording, setRecording] = useState(false);
     const playerRef = useRef(null);
-    const recRef = useRef(null);
     const musicInput = useRef(null);
-    const takeInput = useRef(null);
     const fps = REEL.fps;
     const d = design;
     const set = (patch) => setDesign({ ...d, ...patch });
@@ -145,121 +128,40 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
     const timeline = useMemo(() => buildTimeline(rStops, { view, intro: d.intro }), [rStops, view, d.intro]);
     const duration = timeline.durationInFrames;
     const reelSec = duration / fps;
-    const rSound = useMemo(() => reelSound(sound), [sound]);
+    const rSound = useMemo(() => reelSound(sound, reelSec), [sound, reelSec]);
     const inputProps = useMemo(() => ({ title, stops: rStops, design: d, sound: rSound }), [title, rStops, d, rSound]);
-    // Outside the Sound tab, loop the arrival at the first stop with photos
-    const loop = useMemo(() => {
-        if (tab === 'sound') return null;
-        const seg = timeline.segments.find((s) => s.type === 'stop' && s.photos.length) || timeline.segments.find((s) => s.type === 'stop');
-        if (!seg) return null;
-        return { in: Math.max(0, seg.start - 24), out: Math.min(duration - 1, seg.start + seg.dur - 1) };
-    }, [tab, timeline, duration]);
 
-    useEffect(() => {
-        const p = playerRef.current;
-        if (!p) return undefined;
-        const onFrame = (e) => setFrame(e.detail.frame);
-        const onPlay = () => setPlaying(true);
-        const onPause = () => setPlaying(false);
-        p.addEventListener('frameupdate', onFrame);
-        p.addEventListener('play', onPlay);
-        p.addEventListener('pause', onPause);
-        return () => {
-            p.removeEventListener('frameupdate', onFrame);
-            p.removeEventListener('play', onPlay);
-            p.removeEventListener('pause', onPause);
-        };
-    }, [ready, tab, d.size]);
-    useEffect(() => { if (loop && playerRef.current) playerRef.current.seekTo(loop.in); }, [loop]);
-
-    // ---- Sound edits, with Undo ----
-    const soundRef = useRef(sound);
-    useLayoutEffect(() => { soundRef.current = sound; }, [sound]);
-    const hist = useRef([]);
-    const [, bump] = useState(0);
-    const commit = useCallback((next, before) => {
-        if (next === 'undo') {
-            const prev = hist.current.pop();
-            if (prev) setSound(prev);
-            bump((n) => n + 1);
-            return;
-        }
-        if (next === null) { hist.current.push(before); bump((n) => n + 1); return; }
-        const cur = soundRef.current;
-        const val = typeof next === 'function' ? next(cur) : next;
-        if (val === cur) return;
-        hist.current = [...hist.current, cur].slice(-40);
-        setSound(val);
-    }, [setSound]);
-    commit.canUndo = hist.current.length > 0;
-    const update = useCallback((fn) => setSound((cur) => fn(cur)), [setSound]);
+    // ---- Music ----
     const setS = (patch) => setSound({ ...sound, ...patch });
-
     const addMusicFile = async (file) => {
         if (!file) return;
-        setBusy('Reading the song…');
         setError('');
+        if (file.size > MAX_SONG_MB * 1024 * 1024) {
+            setError(`That song is over ${MAX_SONG_MB} MB. Choose a smaller file (an MP3 of a few minutes is usually 3 to 5 MB).`);
+            return;
+        }
+        setBusy('Reading the song…');
         try {
             const { dur, peaks } = await decodeAudio(file);
+            if (sound.music) URL.revokeObjectURL(sound.music.url);
             const music = { url: URL.createObjectURL(file), name: file.name, dur, peaks };
-            if (soundRef.current.music) URL.revokeObjectURL(soundRef.current.music.url);
-            commit(withMusic(soundRef.current, music, reelSec));
+            setSound({ ...sound, music, start: bestStart(peaks, dur, Math.min(dur, reelSec)) });
         } catch {
             setError('That file could not be read as audio. Try an MP3, M4A or WAV.');
         } finally {
             setBusy('');
         }
     };
-    const addTakeBlob = async (blob, name, at) => {
-        setBusy('Reading the voice-over…');
-        try {
-            const { dur, peaks } = await decodeAudio(blob);
-            const start = Math.max(0, Math.min(at, reelSec - Math.min(dur, reelSec)));
-            commit(addTake(soundRef.current, { url: URL.createObjectURL(blob), name, dur: Math.min(dur, reelSec), at: start, peaks }));
-        } catch {
-            setError('That voice-over could not be read as audio.');
-        } finally {
-            setBusy('');
-        }
-    };
-    const toggleRecord = async () => {
-        if (recording) {
-            recRef.current?.stop();
-            return;
-        }
-        setError('');
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            const mr = new MediaRecorder(stream);
-            const chunks = [];
-            const at = frame / fps;
-            mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-            mr.onstop = () => {
-                stream.getTracks().forEach((tr) => tr.stop());
-                setRecording(false);
-                const p = playerRef.current;
-                p?.pause();
-                p?.unmute();
-                if (chunks.length) addTakeBlob(new Blob(chunks, { type: mr.mimeType || 'audio/webm' }), `Take ${soundRef.current.takes.length + 1}`, at);
-            };
-            recRef.current = mr;
-            mr.start();
-            setRecording(true);
-            // Play the reel without sound so you can talk over it
-            const p = playerRef.current;
-            p?.mute();
-            p?.play();
-        } catch {
-            setError('Allow the microphone to record a voice-over, or add a recording as a file.');
-        }
+    const removeMusic = () => {
+        URL.revokeObjectURL(sound.music.url);
+        setSound({ ...sound, music: null, start: 0 });
     };
 
     // ---- Layout of the preview ----
-    const soundTab = tab === 'sound';
     const vertical = d.size === 'v';
     const previewStyle = vertical
-        ? { height: soundTab ? 'min(40vh, 340px)' : 'min(70vh, 640px)', aspectRatio: '9 / 16' }
-        : { width: soundTab ? 'min(100%, 560px)' : 'min(100%, 720px)', aspectRatio: '16 / 9' };
+        ? { height: 'min(70vh, 640px)', aspectRatio: '9 / 16' }
+        : { width: 'min(100%, 720px)', aspectRatio: '16 / 9' };
 
     const player = ready ? (
         <Player
@@ -271,11 +173,9 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
             compositionWidth={SIZES[d.size].w}
             compositionHeight={SIZES[d.size].h}
             style={{ width: '100%', height: '100%' }}
-            controls={!soundTab}
+            controls
             loop
-            autoPlay={!soundTab}
-            inFrame={loop?.in ?? null}
-            outFrame={loop?.out ?? null}
+            autoPlay
             acknowledgeRemotionLicense
         />
     ) : (
@@ -434,8 +334,7 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
         sound: (
             <div className="flex flex-col gap-3.5">
                 <input ref={musicInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg" className="hidden" onChange={(e) => { addMusicFile(e.target.files?.[0]); e.target.value = ''; }} />
-                <input ref={takeInput} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) addTakeBlob(f, f.name, frame / fps); e.target.value = ''; }} />
-                <H>MUSIC</H>
+                <H note={`Up to ${MAX_SONG_MB} MB`}>MUSIC</H>
                 {!sound.music ? (
                     <button
                         type="button"
@@ -452,42 +351,20 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
                     <>
                         <div className="flex items-center gap-3 rounded-[14px] border border-line px-3 py-2.5">
                             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-sea-soft text-sea"><Music size={20} aria-hidden="true" /></span>
-                            <span className="flex min-w-0 flex-1 flex-col"><span className="truncate text-sm font-extrabold">{sound.music.name}</span><span className="text-xs text-muted">{fmtTime(sound.music.dur)} · {sound.sections.length} {sound.sections.length === 1 ? 'piece' : 'pieces'} in the reel</span></span>
+                            <span className="flex min-w-0 flex-1 flex-col"><span className="truncate text-sm font-extrabold">{sound.music.name}</span><span className="text-xs text-muted">{fmtTime(sound.music.dur)}</span></span>
                             <button type="button" onClick={() => musicInput.current?.click()} className="text-xs font-bold text-sea">Replace</button>
-                            <button type="button" onClick={() => { URL.revokeObjectURL(sound.music.url); commit(withoutMusic(sound)); }} className="text-xs font-bold text-danger">Remove</button>
+                            <button type="button" onClick={removeMusic} className="text-xs font-bold text-danger">Remove</button>
                         </div>
+                        <H>PART OF THE SONG</H>
+                        <SongPart sound={sound} reelSec={reelSec} onStart={(start) => setS({ start })} />
                         <Slider label="Music volume" value={sound.mvol} onChange={(v) => setS({ mvol: v })} />
                         <Toggle on={sound.fadeIn} onClick={() => setS({ fadeIn: !sound.fadeIn })} label="Fade in" note="Over the first 2 seconds" />
                         <Toggle on={sound.fadeOut} onClick={() => setS({ fadeOut: !sound.fadeOut })} label="Fade out" note="Over the last 2 seconds" />
                     </>
                 )}
-                <H>VOICE-OVER</H>
-                <div className="flex gap-2">
-                    <button type="button" onClick={toggleRecord} className={`flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-[10px] text-[13px] font-bold ${recording ? 'bg-danger text-white' : 'border border-[#fecdca] bg-[#fff1f0] text-danger'}`}>
-                        <Mic size={16} aria-hidden="true" />{recording ? 'Stop recording' : 'Record'}
-                    </button>
-                    <button type="button" onClick={() => takeInput.current?.click()} className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-line-2 bg-white text-[13px] font-bold">
-                        <Upload size={16} aria-hidden="true" />Add a file
-                    </button>
-                </div>
-                <span className="text-[11.5px] leading-snug text-muted">Move the playhead to where you want to talk, then record. The reel plays without sound while you talk.</span>
-                <Slider label="Voice volume" value={sound.vvol} onChange={(v) => setS({ vvol: v })} />
-                <Toggle on={sound.duck} onClick={() => setS({ duck: !sound.duck })} label="Lower the music while you talk" note="The music dips under each take" />
-                <H>SOUND FROM YOUR CLIPS</H>
-                <Slider label="Clip sound" value={sound.cvol} onChange={(v) => setS({ cvol: v })} text={sound.cvol ? `${sound.cvol}%` : 'Off'} note="The sound recorded with your videos. 0 turns it off." />
             </div>
         ),
     };
-
-    const timelineEl = soundTab && (
-        <SoundTimeline
-            sound={sound} commit={commit} update={update} reelSec={reelSec} segments={timeline.segments} stops={stops} fps={fps}
-            frame={frame} playing={playing}
-            onSeek={(s) => playerRef.current?.seekTo(Math.round(s * fps))}
-            onToggle={() => playerRef.current?.toggle()}
-            onAddMusic={() => musicInput.current?.click()}
-        />
-    );
 
     const notes = (
         <>
@@ -531,15 +408,14 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
 
                 <main className="order-first flex min-w-0 flex-col items-center justify-center gap-4 bg-[radial-gradient(circle_at_50%_40%,#ffffff,#eef1f4_70%)] px-4 py-4 md:order-last md:flex-1 md:overflow-y-auto md:py-6">
                     <div className={`shrink-0 overflow-hidden bg-ink p-1.5 shadow-[0_30px_60px_rgba(16,24,40,0.22)] ${vertical ? 'rounded-[26px]' : 'w-full max-w-[740px] rounded-2xl'}`}>
-                        <div className={`overflow-hidden ${vertical ? 'rounded-[20px]' : 'rounded-[10px]'}`} style={vertical ? { ...previewStyle, maxHeight: soundTab ? 340 : undefined } : { ...previewStyle, width: '100%' }}>
+                        <div className={`overflow-hidden ${vertical ? 'rounded-[20px]' : 'rounded-[10px]'}`} style={vertical ? previewStyle : { ...previewStyle, width: '100%' }}>
                             {player}
                         </div>
                     </div>
-                    {wideScreen && timelineEl && <div className="w-full max-w-[860px]">{timelineEl}</div>}
-                    {!soundTab && (
+                    {(
                         <div className="hidden flex-col items-center gap-1 text-center md:flex">
                             <span className="text-[13px] font-bold text-ink-2">{summaryOf(d).slice(1).join(' · ')}</span>
-                            <span className="text-xs text-muted">Showing the arrival at your first stop. The whole reel plays on the next step.</span>
+                            <span className="text-xs text-muted">The whole reel, with every change as you make it.</span>
                         </div>
                     )}
                 </main>
@@ -555,7 +431,6 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
                             <h1 className="m-0 text-2xl font-extrabold tracking-[-0.02em]">Design your reel</h1>
                             <p className="m-0 mt-1 text-sm text-ink-3">Style: <b className="text-ink">{preset ? preset.name : 'Custom'}</b>. Every change shows in the preview.</p>
                         </div>
-                        {!wideScreen && timelineEl}
                         {notes}
                         {panels[tab]}
                     </div>

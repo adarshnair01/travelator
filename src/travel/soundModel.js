@@ -1,15 +1,9 @@
-// Editing the reel's sound. Pure functions over a sound object:
-// {
-//   music: { url, name, dur, peaks } | null,
-//   sections: [{ id, src, len, at }],  // a piece of the song: from src seconds, len long, at this second of the reel
-//   takes: [{ id, url, name, dur, at, peaks }],  // voice-over takes
-//   mvol, vvol, cvol: 0..100, duck, fadeIn, fadeOut
-// }
-import { newId } from './media';
+// The reel's music: one song, and which part of it plays.
+// sound = { music: { url, name, dur, peaks } | null, start (seconds into the song), mvol 0..100, fadeIn, fadeOut }
 
-export const emptySound = () => ({ music: null, sections: [], takes: [], mvol: 80, vvol: 100, cvol: 0, duck: true, fadeIn: true, fadeOut: true });
+export const MAX_SONG_MB = 5;
 
-const MIN_PIECE = 0.3; // seconds
+export const emptySound = () => ({ music: null, start: 0, mvol: 80, fadeIn: true, fadeOut: true });
 
 /** Decode an audio file: its length and a list of loudness peaks for drawing. */
 export async function decodeAudio(blob, buckets = 1500) {
@@ -50,85 +44,22 @@ export function bestStart(peaks, dur, len) {
     return best / per;
 }
 
-const sorted = (sections) => [...sections].sort((a, b) => a.at - b.at);
+/** How much of the song plays: the reel's length, or the whole song if it is shorter. */
+export const partLength = (sound, reelSec) => (sound.music ? Math.min(sound.music.dur, reelSec) : 0);
 
-/** Add a song: one piece from its best part, as long as the reel (or the song). */
-export function withMusic(sound, music, reelSec) {
-    const len = Math.min(music.dur, reelSec);
-    return { ...sound, music, sections: [{ id: newId(), src: bestStart(music.peaks, music.dur, len), len, at: 0 }] };
-}
+/** Keep the chosen part inside the song (the reel's length can change). */
+export const clampStart = (sound, start, reelSec) => (sound.music ? Math.max(0, Math.min(sound.music.dur - partLength(sound, reelSec), start)) : 0);
 
-export const withoutMusic = (sound) => ({ ...sound, music: null, sections: [] });
-
-/** Cut the piece under the playhead in two. */
-export function splitAt(sound, t) {
-    const s = sound.sections.find((x) => t > x.at + MIN_PIECE && t < x.at + x.len - MIN_PIECE);
-    if (!s) return sound;
-    const head = t - s.at;
+/** What the reel component needs, or null when there is no music. */
+export function reelSound(sound, reelSec) {
+    if (!sound?.music) return null;
+    const len = partLength(sound, reelSec);
     return {
-        ...sound,
-        sections: sorted([
-            ...sound.sections.filter((x) => x !== s),
-            { ...s, len: head },
-            { id: newId(), src: s.src + head, len: s.len - head, at: t },
-        ]),
+        music: { src: sound.music.url },
+        sections: [{ id: 'song', src: clampStart(sound, sound.start, reelSec), len, at: 0 }],
+        takes: [],
+        mvol: sound.mvol, fadeIn: sound.fadeIn, fadeOut: sound.fadeOut,
     };
-}
-
-/** Delete a piece and close the gap: everything after it moves up. */
-export function deleteSection(sound, id) {
-    const s = sound.sections.find((x) => x.id === id);
-    if (!s) return sound;
-    return {
-        ...sound,
-        sections: sorted(sound.sections.filter((x) => x !== s).map((x) => (x.at > s.at ? { ...x, at: Math.max(0, x.at - s.len) } : x))),
-    };
-}
-
-/** Move a piece to start at `at` seconds, without overlapping its neighbours. */
-export function moveSection(sound, id, at, reelSec) {
-    const list = sorted(sound.sections);
-    const i = list.findIndex((x) => x.id === id);
-    if (i < 0) return sound;
-    const s = list[i];
-    const lo = i > 0 ? list[i - 1].at + list[i - 1].len : 0;
-    const hi = (i < list.length - 1 ? list[i + 1].at : Math.max(reelSec, s.at + s.len)) - s.len;
-    const next = Math.max(lo, Math.min(hi, at));
-    return { ...sound, sections: list.map((x) => (x === s ? { ...x, at: next } : x)) };
-}
-
-/** Slide which part of the song plays, keeping the cuts and gaps between pieces. */
-export function shiftSong(sound, delta) {
-    if (!sound.music || !sound.sections.length) return sound;
-    const minSrc = Math.min(...sound.sections.map((s) => s.src));
-    const maxEnd = Math.max(...sound.sections.map((s) => s.src + s.len));
-    const d = Math.max(-minSrc, Math.min(sound.music.dur - maxEnd, delta));
-    return { ...sound, sections: sound.sections.map((s) => ({ ...s, src: s.src + d })) };
-}
-
-/** The part of the song in use, in song seconds. */
-export function songSpan(sound) {
-    if (!sound.sections.length) return [0, 0];
-    return [Math.min(...sound.sections.map((s) => s.src)), Math.max(...sound.sections.map((s) => s.src + s.len))];
-}
-
-export const addTake = (sound, take) => ({ ...sound, takes: [...sound.takes, { id: newId(), ...take }] });
-export const deleteTake = (sound, id) => ({ ...sound, takes: sound.takes.filter((t) => t.id !== id) });
-export function moveTake(sound, id, at, reelSec) {
-    return { ...sound, takes: sound.takes.map((t) => (t.id === id ? { ...t, at: Math.max(0, Math.min(Math.max(0, reelSec - t.dur), at)) } : t)) };
-}
-
-/** What the reel component needs. */
-export function reelSound(sound) {
-    if (!sound) return null;
-    const out = {
-        music: sound.music ? { src: sound.music.url } : null,
-        sections: sound.music ? sound.sections : [],
-        takes: sound.takes.map((t) => ({ id: t.id, src: t.url, dur: t.dur, at: t.at })),
-        mvol: sound.mvol, vvol: sound.vvol, clip: sound.cvol / 100,
-        duck: sound.duck, fadeIn: sound.fadeIn, fadeOut: sound.fadeOut,
-    };
-    return out.sections.length || out.takes.length || out.clip > 0 ? out : null;
 }
 
 export const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;

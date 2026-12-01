@@ -6,7 +6,7 @@ import { reverseLookup } from './geocode';
 import { getRoute, routeKey, ROUTED_MODES } from './routes';
 import { groupIntoStops, placeByTime, guessMode } from './photoTrip';
 import { TIMING, distanceKm } from './geo';
-import { newId, prepareMedia, releaseMedia } from './media';
+import { CLIP_SECONDS, newId, prepareMedia, releaseMedia, screenFiles, withSection } from './media';
 
 export const MAX_STOPS = 30;
 export const MAX_MEDIA = TIMING.maxPhotos;
@@ -57,6 +57,7 @@ export default function useTrip() {
     const [unplaced, setUnplaced] = useState([]);
     const [message, setMessage] = useState('');
     const [progress, setProgress] = useState(null); // while building from files
+    const [sectionQueue, setSectionQueue] = useState([]); // clips longer than 5 s waiting for their section
     const cancelled = useRef(false);
 
     useEffect(() => {
@@ -126,6 +127,7 @@ export default function useTrip() {
         unplaced.forEach(releaseMedia);
         setStops([]);
         setUnplaced([]);
+        setSectionQueue([]);
         setTitle('My trip');
         setFromPhotos(false);
         setMessage('');
@@ -133,27 +135,53 @@ export default function useTrip() {
 
     // ---- Photos and clips --------------------------------------------------------
 
+    const videoCount = () => [...stops.flatMap((s) => [...s.media, ...s.spare, ...s.wayPhotos]), ...unplaced].filter((m) => m.kind === 'video').length;
+
+    // Ask for a section of every new clip longer than the reel plays
+    const askSections = (items) => {
+        const ids = items.filter((m) => m.kind === 'video' && m.dur > CLIP_SECONDS + 0.05).map((m) => m.id);
+        if (ids.length) setSectionQueue((q) => [...q, ...ids]);
+    };
+
     const readFiles = async (files) => {
+        const { ok, note } = screenFiles(files, videoCount());
         const out = [];
         let failed = 0;
-        for (const f of files) {
+        for (const f of ok) {
             try { out.push(await prepareMedia(f)); } catch { failed += 1; }
         }
-        if (failed) setMessage(`${plural(failed, 'file')} couldn't be opened in this browser.`);
+        setMessage([note, failed ? `${plural(failed, 'file')} couldn't be opened in this browser.` : ''].filter(Boolean).join(' '));
+        askSections(out);
         return out;
     };
 
+    /** Replace a photo or clip wherever it is. */
+    const replaceItem = (item) => {
+        const swap = (list) => list.map((m) => (m.id === item.id ? item : m));
+        setStops((prev) => prev.map((s) => ({ ...s, media: swap(s.media), spare: swap(s.spare), wayPhotos: swap(s.wayPhotos) })));
+        setUnplaced((prev) => swap(prev));
+    };
+
+    /** Play the clip from `start` seconds (5 seconds of it). */
+    const setClipSection = async (id, start) => {
+        const where = locate(stops, unplaced, id);
+        setSectionQueue((q) => q.filter((x) => x !== id));
+        if (!where || where.item.kind !== 'video') return;
+        replaceItem(await withSection(where.item, start));
+    };
+    const askSection = (id) => setSectionQueue((q) => [id, ...q.filter((x) => x !== id)]);
+
     /** Add files to a stop: the first ones fill its four, the rest wait as spare. */
-    const addMedia = useCallback(async (stopId, files) => {
+    const addMedia = async (stopId, files) => {
         const items = await readFiles(files);
         setStops((prev) => prev.map((s) => {
             if (s.id !== stopId) return s;
             const all = [...s.media, ...items];
             return { ...s, media: all.slice(0, MAX_MEDIA), spare: [...s.spare, ...all.slice(MAX_MEDIA)] };
         }));
-    }, []);
+    };
 
-    const addWayPhotos = useCallback(async (stopId, files) => {
+    const addWayPhotos = async (stopId, files) => {
         const items = (await readFiles(files.filter((f) => f.type.startsWith('image/') || /\.(heic|heif|jpe?g|png|webp)$/i.test(f.name))));
         setStops((prev) => prev.map((s) => {
             if (s.id !== stopId) return s;
@@ -161,7 +189,7 @@ export default function useTrip() {
             all.slice(TIMING.maxWayPhotos).forEach(releaseMedia);
             return { ...s, wayPhotos: all.slice(0, TIMING.maxWayPhotos) };
         }));
-    }, []);
+    };
 
     // Apply a change to copies of stops and unplaced, then commit both together.
     const edit = (fn) => {
@@ -212,6 +240,7 @@ export default function useTrip() {
     const deleteItem = (id) => edit(({ stops: ss, list }) => {
         const from = locate(ss, unplaced, id);
         if (!from) return;
+        setSectionQueue((q) => q.filter((x) => x !== id));
         list(from).splice(from.at, 1);
         releaseMedia(from.item);
         // A freed place at a stop is filled from its spares
@@ -232,9 +261,12 @@ export default function useTrip() {
     // ---- Building a trip from files -------------------------------------------------
 
     /** Read a batch of photos and clips into a new trip. Resolves true when stops were made. */
-    const buildFromFiles = async (files) => {
+    const buildFromFiles = async (allFiles) => {
         cancelled.current = false;
         clearTrip();
+        setSectionQueue([]);
+        const { ok: files, note } = screenFiles(allFiles, 0);
+        if (!files.length) { setMessage(note); return false; }
         const items = [];
         let failed = 0;
         const state = { stage: 'reading', done: 0, total: files.length, photos: 0, videos: 0, places: [], noPlace: 0, recent: [] };
@@ -268,9 +300,9 @@ export default function useTrip() {
         if (!located.length) {
             items.forEach(releaseMedia);
             setProgress(null);
-            setMessage(failed === files.length
+            setMessage([note, failed === files.length
                 ? 'These files could not be opened in this browser. Try JPEG photos or MP4 videos, or plan the trip yourself.'
-                : 'None of these photos or videos has a location saved in it. Plan the trip yourself, then add them to each stop.');
+                : 'None of these photos or videos has a location saved in it. Plan the trip yourself, then add them to each stop.'].filter(Boolean).join(' '));
             return false;
         }
         let groups = groupIntoStops(located).slice(0, MAX_STOPS);
@@ -308,7 +340,8 @@ export default function useTrip() {
         setFromPhotos(true);
         const first = made[0]?.when ? new Date(made[0].when) : null;
         setTitle(first ? `${made[0].name}, ${first.toLocaleString(undefined, { month: 'short', year: 'numeric' })}` : 'My trip');
-        setMessage(failed ? `${plural(failed, 'file')} couldn't be opened in this browser.` : '');
+        setMessage([note, failed ? `${plural(failed, 'file')} couldn't be opened in this browser.` : ''].filter(Boolean).join(' '));
+        askSections(items.filter((m) => used.has(m.id)));
         setProgress(null);
         return true;
     };
@@ -322,5 +355,6 @@ export default function useTrip() {
         addStop, updateStop, removeStop, moveStop, clearTrip,
         addMedia, addWayPhotos, moveItem, toWay, makeCover, deleteItem, chooseFour, dropUnplaced,
         buildFromFiles, cancelBuild, startPlanning, locate: (id) => locate(stops, unplaced, id),
+        sectionQueue, setClipSection, askSection, videoCount,
     };
 }

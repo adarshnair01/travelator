@@ -126,7 +126,7 @@ export const TIMING = {
     stopBase: 45,
     perPhoto: 48,
     maxPhotos: 4, // photos and clips together
-    maxClip: 120, // a clip plays for at most 4 seconds
+    maxClip: 150, // a clip plays for at most 5 seconds (the section the user picks)
     wayPhoto: 54, // pause on a leg for each photo taken on the way
     maxWayPhotos: 3,
     outro: 120,

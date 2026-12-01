@@ -15,6 +15,7 @@ import Stepper from './ui/Stepper';
 import PlaceSearch from './ui/PlaceSearch';
 import VehicleIcon from './ui/VehicleIcon';
 import { MediaMenu, SwapDialog, SwapIcon, VideoBadge } from './ui/MediaMenu';
+import ClipSection from './ui/ClipSection';
 
 const ITEM_TYPE = 'application/x-travelator-item';
 const fmtKm = (km) => `${Math.round(km).toLocaleString('en-IN')} km`;
@@ -421,6 +422,7 @@ function EmptyStart({ search, onPhotos }) {
 // ---- The planner -------------------------------------------------------------------
 
 export default function Planner({ trip, onReel, onHome, onPhotos }) {
+    const sectionItem = trip.sectionQueue[0] ? trip.locate(trip.sectionQueue[0])?.item : null;
     const { stops, fromPhotos } = trip;
     const [query, setQuery] = useState('');
     const [results, setResults] = useState([]);
@@ -591,6 +593,10 @@ export default function Planner({ trip, onReel, onHome, onPhotos }) {
                 <CTA wide ready={ready} busy={busy} onClick={onReel} />
             </div>
 
+            {sectionItem && (
+                <ClipSection key={sectionItem.id} item={sectionItem} more={trip.sectionQueue.length - 1} onSave={(start) => trip.setClipSection(sectionItem.id, start)} />
+            )}
+
             {menu && menuFor && (
                 <MediaMenu
                     item={menu.item}
@@ -601,6 +607,7 @@ export default function Planner({ trip, onReel, onHome, onPhotos }) {
                     wayTo={canWay ? nextStop.name : null}
                     onWay={() => { trip.toWay(menu.item.id, nextStop.id); close(); }}
                     onCover={menuStopIndex >= 0 && menuFor.list !== 'wayPhotos' && !(menuFor.list === 'media' && menuFor.at === 0) ? () => { trip.makeCover(menu.item.id); close(); } : null}
+                    onSection={menu.item.kind === 'video' && menu.item.dur > 5.05 ? () => { trip.askSection(menu.item.id); close(); } : null}
                     onDelete={() => { trip.deleteItem(menu.item.id); close(); }}
                     onClose={close}
                 />
