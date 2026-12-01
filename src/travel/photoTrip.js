@@ -2,7 +2,7 @@
 // inside each photo (EXIF). Everything is read on the device; nothing is uploaded.
 import { distanceKm, TIMING } from './geo';
 
-const STOP_RADIUS_KM = 15; // photos closer than this to a stop's centre belong to it
+const STOP_RADIUS_KM = 1; // a photo joins a stop when taken within this distance of the stop's first photo
 
 /** Where and when a photo was taken: { lat, lng, time } (any may be null). */
 export async function readPhotoInfo(file) {
@@ -30,35 +30,27 @@ export async function readPhotoInfo(file) {
  * Returns stops: [{ lat, lng, anchor, photos, spare, wayPhotos }]: up to four
  * picked items spread over the visit, the rest kept as spare so they can be
  * swapped in later.
- * A single photo taken between two stops (on a highway, from a train window)
- * becomes a photo on the way to the next stop instead of a stop of its own.
+ * Photos taken one after another within 1 km of a stop's first photo share that
+ * stop; anything further starts a new stop (even a single photo). Measuring from
+ * the first photo, not a moving centre, keeps a walk across a city from slowly
+ * chaining into one stop. Photos on the way are added by hand in the editor.
  */
 export function groupIntoStops(photos) {
     const sorted = [...photos].sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
     const groups = [];
     sorted.forEach((p) => {
         const g = groups[groups.length - 1];
-        if (g && distanceKm(g, p) <= STOP_RADIUS_KM) {
+        if (g && distanceKm(g.seed, p) <= STOP_RADIUS_KM) {
             g.members.push(p);
             const n = g.members.length;
             g.lat += (p.lat - g.lat) / n;
             g.lng += (p.lng - g.lng) / n;
         } else {
-            groups.push({ lat: p.lat, lng: p.lng, members: [p] });
+            groups.push({ lat: p.lat, lng: p.lng, seed: { lat: p.lat, lng: p.lng }, members: [p] });
         }
     });
 
-    const stops = [];
-    let pendingWay = [];
-    groups.forEach((g, i) => {
-        const lone = g.members.length === 1 && g.members[0].kind !== 'video' && i > 0 && i < groups.length - 1;
-        if (lone && stops.length) {
-            pendingWay.push(g.members[0]);
-            return;
-        }
-        stops.push({ lat: g.lat, lng: g.lng, members: g.members, way: pendingWay });
-        pendingWay = [];
-    });
+    const stops = groups.map((g) => ({ lat: g.lat, lng: g.lng, members: g.members, way: [] }));
 
     return stops.map((s) => {
         // Name the stop after the photo closest to its centre
