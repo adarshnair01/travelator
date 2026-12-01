@@ -9,7 +9,6 @@ import Planner from './Planner';
 import ReelView from './ReelView';
 import DesignView from './DesignView';
 import { loadDesign, saveDesign } from './design';
-import { emptySound } from './soundModel';
 
 const VIEWS = ['start', 'reading', 'plan', 'design', 'reel'];
 const viewFromHash = () => {
@@ -26,10 +25,9 @@ export default function TravelEditorPage() {
         if ((v === 'reel' || v === 'design') && trip.stops.length < 2) return trip.stops.length ? 'plan' : 'start';
         return v;
     });
-    // How the reel looks is saved in this browser; its sound (songs, recordings) is not
+    // How the reel looks is saved in this browser
     const [design, setDesign] = useState(loadDesign);
     useEffect(() => saveDesign(design), [design]);
-    const [sound, setSound] = useState(emptySound);
     useEffect(() => { document.title = 'Travelator · Trip reel maker'; }, []);
 
     const go = (v, replace = false) => {
@@ -62,7 +60,7 @@ export default function TravelEditorPage() {
     if (view === 'design') {
         return (
             <DesignView
-                trip={trip} design={design} setDesign={setDesign} sound={sound} setSound={setSound}
+                trip={trip} design={design} setDesign={setDesign}
                 onBack={() => go('plan')} onNext={() => go('reel')} onHome={() => go('start')}
             />
         );
@@ -78,7 +76,6 @@ export default function TravelEditorPage() {
                 onBack={() => go('design')}
                 onHome={() => go('start')}
                 design={design}
-                sound={sound}
             />
         );
     }

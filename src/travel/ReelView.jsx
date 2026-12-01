@@ -7,22 +7,20 @@ import { REEL, SIZES, buildTimeline, makeView } from './geo';
 import { loadWorld } from './world';
 import { loadDesignFonts, summaryOf } from './design';
 import { reelStops } from './reelInput';
-import { reelSound } from './soundModel';
 import Logo from './ui/Logo';
 import Stepper from './ui/Stepper';
 
-async function pickFormat(renderer, withAudio) {
+async function pickFormat(renderer) {
     try {
         const mp4 = await renderer.getEncodableVideoCodecs('mp4');
-        const audioOk = !withAudio || (await renderer.getEncodableAudioCodecs('mp4')).includes('aac');
-        if (mp4.includes('h264') && audioOk) return { container: 'mp4', videoCodec: 'h264', audioCodec: withAudio ? 'aac' : null, ext: 'mp4' };
+        if (mp4.includes('h264')) return { container: 'mp4', videoCodec: 'h264', ext: 'mp4' };
     } catch {
         // fall through
     }
     const webm = await renderer.getEncodableVideoCodecs('webm');
     const codec = ['vp9', 'vp8', 'av1'].find((c) => webm.includes(c));
     if (!codec) throw new Error('This browser cannot encode video. Try a recent Chrome, Edge or Safari.');
-    return { container: 'webm', videoCodec: codec, audioCodec: withAudio ? 'opus' : null, ext: 'webm' };
+    return { container: 'webm', videoCodec: codec, ext: 'webm' };
 }
 
 const SIZE_INFO = {
@@ -30,7 +28,7 @@ const SIZE_INFO = {
     w: { label: 'Wide 16:9', note: '1920 × 1080 · YouTube, TV, laptop' },
 };
 
-export default function ReelView({ title, stops, routes, keys, fromPhotos, onBack, onHome, design, sound }) {
+export default function ReelView({ title, stops, routes, keys, fromPhotos, onBack, onHome, design }) {
     const [ready, setReady] = useState(false);
     const [both, setBoth] = useState(false);
     const [exporting, setExporting] = useState(null); // { progress, label } while rendering
@@ -40,11 +38,10 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
     const other = design.size === 'v' ? 'w' : 'v';
 
     const rStops = useMemo(() => reelStops(stops, routes, keys), [stops, routes, keys]);
-    const inputFor = (size) => ({ title, stops: rStops, design: { ...design, size }, sound: reelSound(sound, durationFor(size) / REEL.fps) });
+    const inputFor = (size) => ({ title, stops: rStops, design: { ...design, size } });
     const durationFor = (size) => buildTimeline(rStops, { view: makeView(size, design.layout), intro: design.intro }).durationInFrames;
     const duration = useMemo(() => buildTimeline(rStops, { view: makeView(design.size, design.layout), intro: design.intro }).durationInFrames, [rStops, design]);
-    const rSound = useMemo(() => reelSound(sound, duration / REEL.fps), [sound, duration]);
-    const inputProps = useMemo(() => ({ title, stops: rStops, design, sound: rSound }), [title, rStops, design, rSound]);
+    const inputProps = useMemo(() => ({ title, stops: rStops, design }), [title, rStops, design]);
     const photos = stops.reduce((n, s) => n + s.media.filter((m) => m.kind === 'photo').length, 0);
     const clips = stops.reduce((n, s) => n + s.media.filter((m) => m.kind === 'video').length, 0);
 
@@ -67,7 +64,7 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
         try {
             await loadDesignFonts(design);
             const renderer = await import('@remotion/web-renderer');
-            const format = await pickFormat(renderer, Boolean(rSound));
+            const format = await pickFormat(renderer);
             const safe = title.trim().replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'trip';
             for (const [i, size] of sizes.entries()) {
                 const label = sizes.length > 1 ? `${SIZE_INFO[size].label} (${i + 1} of ${sizes.length})` : '';
@@ -77,7 +74,7 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
                     inputProps: inputFor(size),
                     container: format.container,
                     videoCodec: format.videoCodec,
-                    ...(rSound ? { audioCodec: format.audioCodec } : { muted: true }),
+                    muted: true,
                     videoBitrate: 'high',
                     signal: controller.signal,
                     licenseKey: 'free-license',
@@ -135,7 +132,7 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
                     <div className="flex flex-col gap-1.5">
                         <h1 className="m-0 text-3xl font-extrabold tracking-[-0.02em]">{title}</h1>
                         <p className="m-0 text-ink-3">
-                            {stops.length} stops · {photos} photos{clips ? ` · ${clips} clips` : ''} · a {(duration / REEL.fps).toFixed(0)} second reel{rSound ? ' with sound' : ''}
+                            {stops.length} stops · {photos} photos{clips ? ` · ${clips} clips` : ''} · a {(duration / REEL.fps).toFixed(0)} second reel
                         </p>
                     </div>
 
@@ -145,7 +142,7 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
                             <button type="button" onClick={onBack} className="flex items-center gap-1 text-[13px] font-bold text-sea"><Pencil size={14} aria-hidden="true" /> Change</button>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                            {[...summaryOf(design), ...(sound.music ? [`Music: ${sound.music.name}`] : [])].map((x) => (
+                            {summaryOf(design).map((x) => (
                                 <span key={x} className="max-w-full truncate rounded-full bg-[#f2f4f7] px-2.5 py-1 text-xs font-bold text-ink-2">{x}</span>
                             ))}
                         </div>

@@ -1,6 +1,6 @@
-// How the reel looks: size, layout, map style, photo look and entrance, font, frames,
+// How the reel looks: size, layout, how photos arrive, font, frames,
 // place tags and what it shows. Saved in this browser; used by the Design page and the reel.
-import { THEMES, DEFAULT_THEME } from './themes';
+import { DEFAULT_THEME } from './themes';
 
 export const FONTS = {
     clean: { label: 'Clean', note: 'DM Sans', css: '"DM Sans", system-ui, sans-serif', weight: 800, scale: 1, spacing: -0.5, upper: false },
@@ -9,14 +9,6 @@ export const FONTS = {
     hand: { label: 'Handwritten', note: 'Caveat', css: '"Caveat", cursive', weight: 700, scale: 1.35, spacing: 0, upper: false },
     comic: { label: 'Comic', note: 'Bangers', css: '"Bangers", Impact, sans-serif', weight: 400, scale: 1.2, spacing: 2, upper: false },
     log: { label: 'Logbook', note: 'Space Mono', css: '"Space Mono", monospace', weight: 700, scale: 0.86, spacing: -1, upper: false },
-};
-
-export const LOOKS = {
-    natural: { label: 'Natural' },
-    film: { label: 'Film' },
-    water: { label: 'Watercolour' },
-    sketch: { label: 'Sketch' },
-    comic: { label: 'Comic' },
 };
 
 export const ENTRANCES = {
@@ -48,11 +40,11 @@ export const TAGS = {
 };
 
 export const PRESETS = [
-    { key: 'clean', name: 'Clean', desc: 'Light map, film colour, polaroids', v: { theme: 'minimal', look: 'film', entrance: 'zoom', font: 'clean', frame: 'polaroid', pframe: 'bleed', tag: 'glass' } },
-    { key: 'postcard', name: 'Postcard', desc: 'Old atlas, watercolour, serif type', v: { theme: 'vintage', look: 'water', entrance: 'drop', font: 'classic', frame: 'postcard', pframe: 'border', tag: 'stamp' } },
-    { key: 'sketchbook', name: 'Sketchbook', desc: 'Pencil photos, handwriting, tape', v: { theme: 'mono', look: 'sketch', entrance: 'zoom', font: 'hand', frame: 'taped', pframe: 'border', tag: 'label' } },
-    { key: 'comic', name: 'Comic', desc: 'Bold ink, halftone, comic lettering', v: { theme: 'comic', look: 'comic', entrance: 'drop', font: 'comic', frame: 'polaroid', pframe: 'inset', tag: 'label' } },
-    { key: 'night', name: 'Night', desc: 'Dark map, poster type, film strip', v: { theme: 'midnight', look: 'film', entrance: 'living', font: 'poster', frame: 'film', pframe: 'film', tag: 'plain' } },
+    { key: 'clean', name: 'Clean', desc: 'Polaroids, glass tags, a gentle zoom', v: { entrance: 'zoom', font: 'clean', frame: 'polaroid', pframe: 'bleed', tag: 'glass' } },
+    { key: 'postcard', name: 'Postcard', desc: 'Serif type, stamps, paint drop', v: { entrance: 'drop', font: 'classic', frame: 'postcard', pframe: 'border', tag: 'stamp' } },
+    { key: 'sketchbook', name: 'Sketchbook', desc: 'Handwriting and taped photos', v: { entrance: 'zoom', font: 'hand', frame: 'taped', pframe: 'border', tag: 'label' } },
+    { key: 'comic', name: 'Comic', desc: 'Comic lettering, label tags, paint drop', v: { entrance: 'drop', font: 'comic', frame: 'polaroid', pframe: 'inset', tag: 'label' } },
+    { key: 'poster', name: 'Poster', desc: 'Poster type, film strip, living photos', v: { entrance: 'living', font: 'poster', frame: 'film', pframe: 'film', tag: 'plain' } },
 ];
 
 export const DEFAULT_DESIGN = {
@@ -68,8 +60,7 @@ export function normalizeDesign(d = {}) {
     return {
         size: x.size === 'w' ? 'w' : 'v',
         layout: x.layout === 'story' ? 'story' : 'photo',
-        theme: pick(x.theme, THEMES, DEFAULT_THEME),
-        look: pick(x.look, LOOKS, 'natural'),
+        theme: DEFAULT_THEME, // every reel uses the basic map
         entrance: pick(x.entrance, ENTRANCES, 'zoom'),
         font: pick(x.font, FONTS, 'clean'),
         frame: pick(x.frame, STORY_FRAMES, 'polaroid'),
@@ -111,8 +102,6 @@ export const summaryOf = (d) => [
     presetOf(d)?.name ? `${presetOf(d).name} style` : 'Custom style',
     d.size === 'v' ? 'Vertical 9:16' : 'Wide 16:9',
     d.layout === 'story' ? 'Map story' : 'Photo + map',
-    `${THEMES[d.theme].label} map`,
-    `${LOOKS[d.look].label} look`,
     ENTRANCES[d.entrance].label,
     `${FONTS[d.font].label} type`,
 ];

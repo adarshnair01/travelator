@@ -7,9 +7,8 @@ import {
     toPathD, headingDeg, project, clamp01, pointBack, wayPhotoAt, wayPoint, makeView, easeInOut,
 } from './geo';
 import { normalizeDesign } from './design';
-import { LookFilters, MediaView, PhotoTag, FrameDecor, Sprockets } from './reelParts';
-import { storyFrame, areaFrame, fontStyle, lookFilter, DROP_FRAMES } from './reelStyle';
-import { ReelSound } from './reelAudio';
+import { MediaView, PhotoTag, FrameDecor, Sprockets } from './reelParts';
+import { storyFrame, areaFrame, fontStyle, DROP_FRAMES } from './reelStyle';
 import { getWorld } from './world';
 import { ReelTheme, useReelTheme, themeFor } from './themes';
 
@@ -609,7 +608,7 @@ const PlaceTitle = ({ stop, number, appear, top }) => {
 // A photo or clip at a stop, framed and dropped onto the map (Map story).
 const PhotoCard = ({ item, local, start, index, total, place }) => {
     const { fps } = useVideoConfig();
-    const { d, V, sound } = useDesign();
+    const { d, V } = useDesign();
     const T = useReelTheme();
     const enter = spring({ frame: local, fps, config: { damping: 14, mass: 0.8 } });
     const fr = storyFrame(d.frame);
@@ -622,7 +621,7 @@ const PhotoCard = ({ item, local, start, index, total, place }) => {
             transform: `translate(-50%, ${(1 - enter) * 700}px) rotate(${tilt * enter}deg)`,
         }}>
             <div style={{ position: 'relative', width: box.w, height: box.h, overflow: 'hidden', borderRadius: fr.radius, background: '#ddd' }}>
-                <MediaView item={item} local={local} start={start} look={d.look} entrance={d.entrance} box={box} clipVolume={sound?.clip || 0} accent={T.accent} />
+                <MediaView item={item} local={local} start={start} entrance={d.entrance} box={box} accent={T.accent} />
             </div>
             {fr.caption && (
                 <div style={{ marginTop: 14, color: '#2b1d14', fontFamily: FONT, fontSize: 28, fontWeight: 700, textAlign: 'right' }}>
@@ -637,7 +636,7 @@ const PhotoCard = ({ item, local, start, index, total, place }) => {
 // A photo taken on the way: a smaller polaroid that pops up while the vehicle pauses (Map story).
 const WayPhotoCard = ({ src, local, index, total, color, top }) => {
     const { fps } = useVideoConfig();
-    const { d, V } = useDesign();
+    const { V } = useDesign();
     const enter = spring({ frame: local, fps, config: { damping: 13, mass: 0.7 } });
     const leave = clamp01((local - (TIMING.wayPhoto - 10)) / 10);
     const tilt = index % 2 === 0 ? 3 : -3;
@@ -650,7 +649,7 @@ const WayPhotoCard = ({ src, local, index, total, color, top }) => {
             transform: `translate(-50%, ${(1 - enter) * 600 + leave * 60}px) scale(${0.85 + 0.15 * enter}) rotate(${tilt * enter}deg)`,
         }}>
             <div style={{ position: 'relative', width: box.w, height: box.h, overflow: 'hidden', borderRadius: 8, background: '#ddd' }}>
-                <MediaView item={src} local={local} start={0} look={d.look} entrance="zoom" box={box} />
+                <MediaView item={src} local={local} start={0} entrance="zoom" box={box} />
             </div>
             <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontFamily: FONT, color: '#2b1d14' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 28, fontWeight: 800 }}>
@@ -699,7 +698,7 @@ const StatsBand = ({ timeline, frame }) => {
 const areaPad = (kind) => ({ border: [28, 28], inset: [34, 34], film: [22, 48] }[kind] || [0, 0]);
 
 const PhotoArea = ({ items, starts, local, dur, segStart, tag, way }) => {
-    const { d, V, sound } = useDesign();
+    const { d, V } = useDesign();
     const T = useReelTheme();
     const zone = V.zone;
     const vertical = !wide(V);
@@ -722,7 +721,7 @@ const PhotoArea = ({ items, starts, local, dur, segStart, tag, way }) => {
             }}>
                 <div style={{ position: 'relative', width: box.w, height: box.h, overflow: 'hidden', ...fr.inner }}>
                     {shown.map(({ item, k: i }) => (
-                        <MediaView key={i} item={item} local={Math.max(0, local - starts[i])} start={segStart + starts[i]} look={d.look} entrance={d.entrance} fit="contain" box={box} clipVolume={sound?.clip || 0} accent={T.accent} />
+                        <MediaView key={i} item={item} local={Math.max(0, local - starts[i])} start={segStart + starts[i]} entrance={d.entrance} fit="contain" box={box} accent={T.accent} />
                     ))}
                     <div style={{ position: 'absolute', left: 44 * k, bottom: 44 * k, right: 44 * k }}>
                         <PhotoTag kind={d.tag} font={d.font} name={tag.name} sub={tag.sub} k={vertical ? 1 : 0.9} way={way} color={tag.color} />
@@ -832,7 +831,7 @@ const Outro = ({ title, timeline, frame }) => {
                 const pop = spring({ frame: local - 4 - i * 5, fps, config: { damping: 12 } });
                 return (
                     <div key={i} style={{ padding: 10, paddingBottom: 14, background: '#fbf4e4', borderRadius: 10, boxShadow: '0 14px 30px rgba(0,0,0,0.35)', transform: `scale(${clamp01(pop)}) rotate(${(i % 2 ? 1 : -1) * 3}deg)` }}>
-                        <Img src={src} style={{ display: 'block', width: wide(V) ? 220 : 270, height: wide(V) ? 170 : 210, objectFit: 'cover', borderRadius: 4, filter: lookFilter(d.look) }} />
+                        <Img src={src} style={{ display: 'block', width: wide(V) ? 220 : 270, height: wide(V) ? 170 : 210, objectFit: 'cover', borderRadius: 4 }} />
                     </div>
                 );
             })}
@@ -859,10 +858,10 @@ const Outro = ({ title, timeline, frame }) => {
 
 /**
  * The reel. stops: [{ name, lat, lng, mode, route, photos, wayPhotos, when }].
- * design: see design.js (size, layout, look, ...). sound: see reelAudio.jsx.
+ * design: see design.js (size, layout, entrance, font, frames, ...).
  */
-export const TravelReel = ({ title = 'My trip', stops = [], theme, design, sound = null }) => {
-    const d = useMemo(() => normalizeDesign({ ...(theme ? { theme } : {}), ...(design || {}) }), [theme, design]);
+export const TravelReel = ({ title = 'My trip', stops = [], design }) => {
+    const d = useMemo(() => normalizeDesign(design), [design]);
     const T = themeFor(d.theme);
     const V = useMemo(() => makeView(d.size, d.layout), [d.size, d.layout]);
     const frame = useCurrentFrame();
@@ -870,7 +869,7 @@ export const TravelReel = ({ title = 'My trip', stops = [], theme, design, sound
     const cam = cameraAt(timeline.segments, frame);
     const seg = timeline.segments[segmentAt(timeline.segments, frame)];
     const photoLayout = d.layout === 'photo';
-    const ctx = useMemo(() => ({ d, V, sound }), [d, V, sound]);
+    const ctx = useMemo(() => ({ d, V }), [d, V]);
 
     let stopOverlay = null;
     let area = photoLayout ? { x0: 16, x1: V.w - 16, y0: 16, y1: V.h - 16 }
@@ -931,7 +930,6 @@ export const TravelReel = ({ title = 'My trip', stops = [], theme, design, sound
         <ReelTheme.Provider value={T}>
         <ReelDesign.Provider value={ctx}>
         <AbsoluteFill style={{ background: T.sea, overflow: 'hidden' }}>
-            <LookFilters />
             <MapLayer cam={cam} />
             <RouteLayer timeline={timeline} frame={frame} cam={cam} area={area} />
             <Vehicle timeline={timeline} frame={frame} cam={cam} />
@@ -942,7 +940,6 @@ export const TravelReel = ({ title = 'My trip', stops = [], theme, design, sound
             {!photoLayout && <StatsBand timeline={timeline} frame={frame} />}
             <Intro title={title} timeline={timeline} frame={frame} />
             <Outro title={title} timeline={timeline} frame={frame} />
-            {sound && <ReelSound sound={sound} durationInFrames={timeline.durationInFrames} />}
         </AbsoluteFill>
         </ReelDesign.Provider>
         </ReelTheme.Provider>

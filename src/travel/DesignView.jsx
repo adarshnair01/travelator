@@ -1,33 +1,25 @@
 // Design your reel: a live preview and tabs for the style presets, size and layout,
-// map style, photo look and entrance, font and place tags, frames, extras and sound.
+// how photos arrive, font and place tags, frames and extras.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Player } from '@remotion/player';
 import {
-    ArrowLeft, ArrowRight, Film, Image as ImageIcon, Loader2, Map as MapIcon, Mic, Music, SlidersHorizontal,
-    Square, Star, Type, Upload,
+    ArrowLeft, ArrowRight, Film, Image as ImageIcon, Loader2, SlidersHorizontal, Square, Star, Type,
 } from 'lucide-react';
 import { TravelReel } from './TravelReel';
 import { REEL, buildTimeline, makeView, SIZES } from './geo';
 import { loadWorld } from './world';
-import { THEMES } from './themes';
-import { ENTRANCES, FONTS, LOOKS, PHOTO_FRAMES, PRESETS, STORY_FRAMES, TAGS, presetOf, summaryOf } from './design';
-import { LookFilters } from './reelParts';
-import { lookFilter } from './reelStyle';
+import { ENTRANCES, FONTS, PHOTO_FRAMES, PRESETS, STORY_FRAMES, TAGS, presetOf, summaryOf } from './design';
 import { reelStops, samplePhoto } from './reelInput';
-import { MAX_SONG_MB, bestStart, decodeAudio, fmtTime, reelSound } from './soundModel';
 import Logo from './ui/Logo';
 import Stepper from './ui/Stepper';
-import SongPart from './ui/SongPart';
 
 const TABS = [
     { key: 'styles', label: 'Styles', icon: Star },
     { key: 'format', label: 'Size & layout', icon: Square },
-    { key: 'map', label: 'Map', icon: MapIcon },
     { key: 'photos', label: 'Photos', icon: ImageIcon },
     { key: 'text', label: 'Text', icon: Type },
     { key: 'frame', label: 'Frame', icon: Film },
     { key: 'extras', label: 'Extras', icon: SlidersHorizontal },
-    { key: 'sound', label: 'Sound', icon: Music },
 ];
 
 const ring = (on) => (on ? 'border-2 border-sea shadow-[0_0_0_4px_#e6f4f8]' : 'border border-line hover:border-line-2');
@@ -37,22 +29,11 @@ const H = ({ children, note }) => (
     </p>
 );
 
-// A small sample photo with a look applied (the -s filters are tuned for thumbnails)
-const Thumb = ({ src, look, className = '' }) => (
+// A small sample photo from the trip
+const Thumb = ({ src, className = '' }) => (
     <span className={`relative block overflow-hidden bg-[linear-gradient(135deg,#7fb3c8,#e9d8a6)] ${className}`}>
-        {src && <img src={src} alt="" className="h-full w-full object-cover" style={{ filter: look === 'film' ? lookFilter('film') : look && look !== 'natural' ? `url(#lk-${look}-s)` : undefined }} />}
-        {look === 'film' && <span className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(40,20,0,0.42))]" />}
-        {look === 'comic' && <span className="absolute inset-0 bg-[radial-gradient(circle,rgba(0,0,0,0.28)_1.1px,transparent_1.5px)] bg-[length:5px_5px] mix-blend-multiply" />}
+        {src && <img src={src} alt="" className="h-full w-full object-cover" />}
     </span>
-);
-
-const MapSwatch = ({ t, className = '' }) => (
-    <svg viewBox="0 0 120 64" className={className} aria-hidden="true">
-        <rect width="120" height="64" fill={t.sea} />
-        <path d="M0 40 C24 28 40 46 62 32 S100 16 120 22 V64 H0 Z" fill={t.land} stroke={t.landStroke || 'none'} strokeWidth={t.landStroke ? 2 : 0} />
-        <path d="M14 52 C34 38 58 46 92 20" fill="none" stroke="#ef5b6f" strokeWidth="3.5" strokeLinecap="round" />
-        <circle cx="92" cy="20" r="6" fill={t.accent} stroke="#fff" strokeWidth="2" />
-    </svg>
 );
 
 const Toggle = ({ on, onClick, label, note }) => (
@@ -62,14 +43,6 @@ const Toggle = ({ on, onClick, label, note }) => (
             <span className={`absolute left-0.5 top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow transition-transform ${on ? 'translate-x-[18px]' : ''}`} />
         </span>
     </button>
-);
-
-const Slider = ({ label, value, onChange, text, note }) => (
-    <label className="flex flex-col gap-1">
-        <span className="flex justify-between text-[13px] font-bold">{label}<span className="font-semibold text-muted">{text ?? `${value}%`}</span></span>
-        <input type="range" min="0" max="100" value={value} onChange={(e) => onChange(+e.target.value)} className="w-full accent-[#1f7a99]" />
-        {note && <span className="text-[11.5px] text-muted">{note}</span>}
-    </label>
 );
 
 // Mini pictures of each frame style
@@ -103,14 +76,12 @@ const TAG_SAMPLE = {
     label: 'rounded-[2px] bg-[#f0c34e] px-2 py-1 text-ink -rotate-2 shadow',
 };
 
-export default function DesignView({ trip, design, setDesign, sound, setSound, onBack, onNext, onHome }) {
+export default function DesignView({ trip, design, setDesign, onBack, onNext, onHome }) {
     const { title, setTitle, stops, routes, keys, fromPhotos } = trip;
     const [tab, setTab] = useState('styles');
     const [ready, setReady] = useState(false);
     const [error, setError] = useState('');
-    const [busy, setBusy] = useState(''); // reading a song or a take
     const playerRef = useRef(null);
-    const musicInput = useRef(null);
     const fps = REEL.fps;
     const d = design;
     const set = (patch) => setDesign({ ...d, ...patch });
@@ -127,35 +98,7 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
     const rStops = useMemo(() => reelStops(stops, routes, keys), [stops, routes, keys]);
     const timeline = useMemo(() => buildTimeline(rStops, { view, intro: d.intro }), [rStops, view, d.intro]);
     const duration = timeline.durationInFrames;
-    const reelSec = duration / fps;
-    const rSound = useMemo(() => reelSound(sound, reelSec), [sound, reelSec]);
-    const inputProps = useMemo(() => ({ title, stops: rStops, design: d, sound: rSound }), [title, rStops, d, rSound]);
-
-    // ---- Music ----
-    const setS = (patch) => setSound({ ...sound, ...patch });
-    const addMusicFile = async (file) => {
-        if (!file) return;
-        setError('');
-        if (file.size > MAX_SONG_MB * 1024 * 1024) {
-            setError(`That song is over ${MAX_SONG_MB} MB. Choose a smaller file (an MP3 of a few minutes is usually 3 to 5 MB).`);
-            return;
-        }
-        setBusy('Reading the song…');
-        try {
-            const { dur, peaks } = await decodeAudio(file);
-            if (sound.music) URL.revokeObjectURL(sound.music.url);
-            const music = { url: URL.createObjectURL(file), name: file.name, dur, peaks };
-            setSound({ ...sound, music, start: bestStart(peaks, dur, Math.min(dur, reelSec)) });
-        } catch {
-            setError('That file could not be read as audio. Try an MP3, M4A or WAV.');
-        } finally {
-            setBusy('');
-        }
-    };
-    const removeMusic = () => {
-        URL.revokeObjectURL(sound.music.url);
-        setSound({ ...sound, music: null, start: 0 });
-    };
+    const inputProps = useMemo(() => ({ title, stops: rStops, design: d }), [title, rStops, d]);
 
     // ---- Layout of the preview ----
     const vertical = d.size === 'v';
@@ -191,12 +134,11 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
                 <H note="One tap sets everything">STYLES</H>
                 {PRESETS.map((p) => (
                     <button key={p.key} type="button" onClick={() => set(p.v)} className={`flex items-center gap-3 rounded-[14px] bg-white p-2 text-left ${ring(preset?.key === p.key)}`}>
-                        <Thumb src={photo} look={p.v.look} className="h-14 w-14 shrink-0 rounded-[10px]" />
+                        <Thumb src={photo} className="h-14 w-14 shrink-0 rounded-[10px]" />
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="leading-none text-ink" style={{ fontFamily: FONTS[p.v.font].css, fontWeight: FONTS[p.v.font].weight, fontSize: 20 * FONTS[p.v.font].scale, textTransform: FONTS[p.v.font].upper ? 'uppercase' : 'none' }}>{p.name}</span>
                             <span className="text-xs text-muted">{p.desc}</span>
                         </span>
-                        <MapSwatch t={THEMES[p.v.theme]} className="h-7 w-10 shrink-0 rounded-md" />
                     </button>
                 ))}
                 <p className="m-0 text-xs text-muted">A style is a starting point. Change any part in the other tabs and it shows as Custom.</p>
@@ -240,41 +182,15 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
                 <p className="m-0 text-xs leading-relaxed text-muted">In Photo + map, the map takes the whole frame while you travel between stops, then makes room for the photos.</p>
             </div>
         ),
-        map: (
-            <div className="flex flex-col gap-3">
-                <H>MAP STYLE</H>
-                <div className="grid grid-cols-2 gap-2.5 md:grid-cols-2">
-                    {Object.entries(THEMES).map(([k, t]) => (
-                        <button key={k} type="button" aria-pressed={d.theme === k} onClick={() => set({ theme: k })} className={`flex flex-col gap-1.5 rounded-[14px] bg-white p-1.5 pb-2.5 text-left text-[13px] font-bold ${ring(d.theme === k)}`}>
-                            <MapSwatch t={t} className="w-full rounded-[9px]" />
-                            <span className="px-1">{t.label}</span>
-                        </button>
-                    ))}
-                </div>
-                <p className="m-0 text-xs text-muted">Route colours stay the same in every style, so car, train, ferry and flight are always easy to tell apart.</p>
-            </div>
-        ),
         photos: (
             <div className="flex flex-col gap-3">
-                <H note="Clips too">PHOTO &amp; VIDEO LOOK</H>
-                <div className="grid grid-cols-3 gap-x-2.5 gap-y-3 sm:grid-cols-5 md:grid-cols-3">
-                    {Object.entries(LOOKS).map(([k, l]) => (
-                        <button key={k} type="button" aria-pressed={d.look === k} onClick={() => set({ look: k })} className={`flex flex-col items-center gap-1.5 text-xs font-bold ${d.look === k ? 'text-ink' : 'text-ink-3'}`}>
-                            <span className={`relative block aspect-square w-full overflow-hidden rounded-xl ${d.look === k ? 'outline outline-[3px] outline-offset-2 outline-sea' : 'outline outline-1 outline-[rgba(16,24,40,0.08)]'}`}>
-                                <Thumb src={photo} look={k} className="h-full w-full" />
-                                {k === 'film' && <span className="absolute left-1 top-1 rounded-full bg-sea px-1.5 text-[9px] font-extrabold text-white">BEST</span>}
-                            </span>
-                            {l.label}
-                        </button>
-                    ))}
-                </div>
                 <H>HOW PHOTOS ARRIVE</H>
                 <div className="flex gap-1 rounded-xl bg-[#eef1f4] p-1">
                     {Object.entries(ENTRANCES).map(([k, e]) => (
                         <button key={k} type="button" aria-pressed={d.entrance === k} onClick={() => set({ entrance: k })} className={`min-h-[42px] flex-1 rounded-[9px] text-[13px] font-bold ${d.entrance === k ? 'bg-white text-ink shadow-sm' : 'text-ink-3'}`}>{e.label}</button>
                     ))}
                 </div>
-                <p className="m-0 text-xs leading-relaxed text-muted">{ENTRANCES[d.entrance].note}. Watercolour, Sketch and Comic are drawn on every frame of a clip, so saving takes longer with them.</p>
+                <p className="m-0 text-xs leading-relaxed text-muted">{ENTRANCES[d.entrance].note}.</p>
             </div>
         ),
         text: (
@@ -331,44 +247,10 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
                 <Toggle on={d.outro} onClick={() => set({ outro: !d.outro })} label="Ending with best shots" note="The first photo of each stop on the last screen" />
             </div>
         ),
-        sound: (
-            <div className="flex flex-col gap-3.5">
-                <input ref={musicInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg" className="hidden" onChange={(e) => { addMusicFile(e.target.files?.[0]); e.target.value = ''; }} />
-                <H note={`Up to ${MAX_SONG_MB} MB`}>MUSIC</H>
-                {!sound.music ? (
-                    <button
-                        type="button"
-                        onClick={() => musicInput.current?.click()}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => { e.preventDefault(); addMusicFile(e.dataTransfer.files?.[0]); }}
-                        className="flex flex-col items-center gap-1.5 rounded-[14px] border-[1.5px] border-dashed border-[#b2ccd6] bg-[#f6fafb] px-3 py-5 text-sea-deep"
-                    >
-                        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sea text-white"><Music size={20} aria-hidden="true" /></span>
-                        <span className="text-[15px] font-extrabold text-ink">Add a song</span>
-                        <span className="text-xs text-muted">Drop an MP3, M4A or WAV here, or choose one</span>
-                    </button>
-                ) : (
-                    <>
-                        <div className="flex items-center gap-3 rounded-[14px] border border-line px-3 py-2.5">
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-sea-soft text-sea"><Music size={20} aria-hidden="true" /></span>
-                            <span className="flex min-w-0 flex-1 flex-col"><span className="truncate text-sm font-extrabold">{sound.music.name}</span><span className="text-xs text-muted">{fmtTime(sound.music.dur)}</span></span>
-                            <button type="button" onClick={() => musicInput.current?.click()} className="text-xs font-bold text-sea">Replace</button>
-                            <button type="button" onClick={removeMusic} className="text-xs font-bold text-danger">Remove</button>
-                        </div>
-                        <H>PART OF THE SONG</H>
-                        <SongPart sound={sound} reelSec={reelSec} onStart={(start) => setS({ start })} />
-                        <Slider label="Music volume" value={sound.mvol} onChange={(v) => setS({ mvol: v })} />
-                        <Toggle on={sound.fadeIn} onClick={() => setS({ fadeIn: !sound.fadeIn })} label="Fade in" note="Over the first 2 seconds" />
-                        <Toggle on={sound.fadeOut} onClick={() => setS({ fadeOut: !sound.fadeOut })} label="Fade out" note="Over the last 2 seconds" />
-                    </>
-                )}
-            </div>
-        ),
     };
 
     const notes = (
         <>
-            {busy && <p className="m-0 flex items-center gap-2 text-sm text-ink-3" aria-live="polite"><Loader2 size={16} className="animate-spin" aria-hidden="true" />{busy}</p>}
             {error && <p role="alert" className="m-0 rounded-xl bg-[#fef3f2] p-3 text-sm text-danger">{error}</p>}
         </>
     );
@@ -382,7 +264,6 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
 
     return (
         <div className="flex min-h-screen flex-col bg-canvas md:h-screen">
-            <LookFilters k={0.12} suffix="-s" />
             <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-white px-4 py-2.5 md:px-6">
                 <div className="flex items-center gap-2">
                     <button type="button" onClick={onBack} aria-label="Back to the trip" className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f2f4f7] text-ink md:hidden"><ArrowLeft size={18} /></button>

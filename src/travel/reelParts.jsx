@@ -1,5 +1,4 @@
-// Pieces of the reel that the Design page controls: photo looks (filters), how a
-// photo arrives, frames around photos, place tags, and the photo area of the
+// Pieces of the reel that the Design page controls: how a photo arrives, frames around photos, place tags, and the photo area of the
 // "Photo + map" layout. Everything here draws with plain CSS and inline SVG so the
 // in-browser exporter can paint it frame by frame.
 import { Img, Sequence, interpolate } from 'remotion';
@@ -7,98 +6,9 @@ import { Video } from '@remotion/media';
 import { Camera, MapPin } from 'lucide-react';
 import { FONTS } from './design';
 import { mediaFrames } from './geo';
-import { DROP_FRAMES, fontStyle, lookFilter } from './reelStyle';
+import { DROP_FRAMES, fontStyle } from './reelStyle';
 
-// ---- Looks ---------------------------------------------------------------------
-// SVG filters, tuned for photos about 800 to 1500 px across.
-export const LookFilters = ({ k = 1, suffix = '' }) => (
-    <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
-        <defs>
-            <filter id={`lk-water${suffix}`} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-                <feGaussianBlur stdDeviation={4 * k} result="b0" />
-                <feTurbulence type="fractalNoise" baseFrequency={0.014 / k} numOctaves="3" seed="3" result="n" />
-                <feDisplacementMap in="b0" in2="n" scale={34 * k} xChannelSelector="R" yChannelSelector="G" result="d" />
-                <feComponentTransfer in="d" result="p">
-                    <feFuncR type="discrete" tableValues="0.3 0.45 0.6 0.72 0.84 0.94 1" />
-                    <feFuncG type="discrete" tableValues="0.3 0.45 0.6 0.72 0.84 0.94 1" />
-                    <feFuncB type="discrete" tableValues="0.32 0.47 0.62 0.74 0.86 0.95 1" />
-                </feComponentTransfer>
-                <feColorMatrix in="p" type="saturate" values="1.15" result="p2" />
-                <feColorMatrix in="d" type="saturate" values="0" result="g" />
-                <feConvolveMatrix in="g" order="3" kernelMatrix="-1 -1 -1 -1 8 -1 -1 -1 -1" preserveAlpha="true" result="e" />
-                <feGaussianBlur in="e" stdDeviation={1.4 * k} result="eb" />
-                <feComponentTransfer in="eb" result="ei">
-                    <feFuncR type="linear" slope="-2.2" intercept="1" />
-                    <feFuncG type="linear" slope="-2.2" intercept="1" />
-                    <feFuncB type="linear" slope="-2.2" intercept="1" />
-                </feComponentTransfer>
-                <feBlend in="p2" in2="ei" mode="multiply" result="w" />
-                <feTurbulence type="fractalNoise" baseFrequency={0.005 / k} numOctaves="2" seed="11" result="blot" />
-                <feColorMatrix in="blot" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1.4 0 0 0 -0.55" result="wash" />
-                <feComposite in="wash" in2="w" operator="over" result="w2" />
-                <feTurbulence type="fractalNoise" baseFrequency={0.35 / k} numOctaves="3" seed="8" result="g2" />
-                <feColorMatrix in="g2" type="matrix" values="0 0 0 0 0.97  0 0 0 0 0.95  0 0 0 0 0.9  0 0 0 -0.6 0.95" result="paper" />
-                <feBlend in="w2" in2="paper" mode="multiply" />
-            </filter>
-            <filter id={`lk-sketch${suffix}`} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-                <feColorMatrix type="saturate" values="0" result="g" />
-                <feComponentTransfer in="g" result="inv">
-                    <feFuncR type="table" tableValues="1 0" />
-                    <feFuncG type="table" tableValues="1 0" />
-                    <feFuncB type="table" tableValues="1 0" />
-                </feComponentTransfer>
-                <feGaussianBlur in="inv" stdDeviation={5 * k} result="ib" />
-                <feBlend in="ib" in2="g" mode="color-dodge" result="s" />
-                <feComponentTransfer in="s" result="s2">
-                    <feFuncR type="gamma" exponent="2.2" />
-                    <feFuncG type="gamma" exponent="2.2" />
-                    <feFuncB type="gamma" exponent="2.2" />
-                </feComponentTransfer>
-                <feTurbulence type="fractalNoise" baseFrequency={`${0.01 / k} ${0.3 / k}`} numOctaves="2" seed="2" result="h" />
-                <feColorMatrix in="h" type="matrix" values="0 0 0 0 0.97  0 0 0 0 0.95  0 0 0 0 0.9  0 0 0 0.5 0.6" result="paper" />
-                <feBlend in="s2" in2="paper" mode="multiply" />
-            </filter>
-            <filter id={`lk-comic${suffix}`} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-                <feGaussianBlur stdDeviation={3 * k} result="b" />
-                <feColorMatrix in="b" type="saturate" values="1.3" result="sat" />
-                <feComponentTransfer in="sat" result="p">
-                    <feFuncR type="discrete" tableValues="0.1 0.4 0.7 0.95" />
-                    <feFuncG type="discrete" tableValues="0.1 0.4 0.7 0.95" />
-                    <feFuncB type="discrete" tableValues="0.15 0.45 0.72 0.95" />
-                </feComponentTransfer>
-                <feColorMatrix in="SourceGraphic" type="saturate" values="0" result="g" />
-                <feGaussianBlur in="g" stdDeviation={4 * k} result="gb" />
-                <feConvolveMatrix in="gb" order="3" kernelMatrix="-1 -1 -1 -1 8 -1 -1 -1 -1" preserveAlpha="true" result="e" />
-                <feComponentTransfer in="e" result="ek">
-                    <feFuncR type="discrete" tableValues="1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" />
-                    <feFuncG type="discrete" tableValues="1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" />
-                    <feFuncB type="discrete" tableValues="1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0" />
-                </feComponentTransfer>
-                <feBlend in="p" in2="ek" mode="multiply" />
-            </filter>
-            <pattern id={`lk-dots${suffix}`} width={14 * k} height={14 * k} patternUnits="userSpaceOnUse">
-                <circle cx={7 * k} cy={7 * k} r={2.6 * k} fill="#000" opacity="0.28" />
-            </pattern>
-        </defs>
-    </svg>
-);
-
-// Extra layers over a photo for some looks: a vignette for film, halftone dots for comic
-const LookOverlay = ({ look }) => {
-    if (look === 'film') {
-        return <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at center, rgba(40,20,0,0) 55%, rgba(40,20,0,0.42) 100%)' }} />;
-    }
-    if (look === 'comic') {
-        return (
-            <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, mixBlendMode: 'multiply' }} aria-hidden="true">
-                <rect width="100%" height="100%" fill="url(#lk-dots)" />
-            </svg>
-        );
-    }
-    return null;
-};
-
-// ---- One photo or clip, with its look and entrance -------------------------------
+// ---- One photo or clip, with its entrance ---------------------------------------
 const DROPS = [
     { x: 0.24, y: 0.3, at: 0, r: 0.42, shape: '48% 52% 45% 55% / 55% 45% 55% 45%' },
     { x: 0.76, y: 0.38, at: 4, r: 0.4, shape: '55% 45% 52% 48% / 45% 55% 48% 52%' },
@@ -112,11 +22,10 @@ const SPLATS = [[0.12, 0.1, 0.02], [0.9, 0.18, 0.025], [0.55, 0.06, 0.015], [0.0
  * local: frames since it appeared. start: absolute frame it appeared (for clips).
  * fit: cover or contain (contain draws a blurred copy behind).
  */
-export function MediaView({ item, local, start, look = 'natural', entrance = 'zoom', fit = 'cover', box, clipVolume = 0, accent = '#f0c34e' }) {
+export function MediaView({ item, local, start, entrance = 'zoom', fit = 'cover', box, accent = '#f0c34e' }) {
     const video = typeof item === 'object' && item?.video;
     const src = typeof item === 'object' ? item.src : item;
     const still = video ? (item.thumb || item.last) : src;
-    const filter = lookFilter(look);
     const slot = video ? Math.min(item.frames || Infinity, mediaFrames(item)) : Infinity;
     const dropping = entrance === 'drop' && local < DROP_FRAMES;
 
@@ -129,14 +38,14 @@ export function MediaView({ item, local, start, look = 'natural', entrance = 'zo
         transform = `scale(${interpolate(local, [0, 96], [1, video ? 1.03 : 1.12], { extrapolateRight: 'clamp' })})`;
     }
 
-    const picture = (s) => <Img src={s} style={{ width: '100%', height: '100%', objectFit: fit, transform, filter }} />;
+    const picture = (s) => <Img src={s} style={{ width: '100%', height: '100%', objectFit: fit, transform }} />;
     let main;
     if (video && !dropping) {
         // With paint drop the clip starts once the paint has spread, and ends with its slot
         const lead = entrance === 'drop' ? DROP_FRAMES : 0;
         main = local < slot || !item.last ? (
             <Sequence from={start + lead} durationInFrames={Math.max(1, slot - lead)} layout="none">
-                <Video src={src} trimBefore={item.trimBefore || 0} muted={!clipVolume} volume={clipVolume || undefined} objectFit={fit} style={{ width: '100%', height: '100%', transform, filter }} />
+                <Video src={src} trimBefore={item.trimBefore || 0} muted objectFit={fit} style={{ width: '100%', height: '100%', transform }} />
             </Sequence>
         ) : picture(item.last);
     } else {
@@ -170,7 +79,6 @@ export function MediaView({ item, local, start, look = 'natural', entrance = 'zo
                         </div>
                     );
                 })}
-                <LookOverlay look={look} />
             </div>
         );
     }
@@ -179,7 +87,6 @@ export function MediaView({ item, local, start, look = 'natural', entrance = 'zo
         <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', background: '#101828' }}>
             {blurred}
             <div style={{ position: 'absolute', inset: 0 }}>{main}</div>
-            <LookOverlay look={look} />
             {entrance === 'living' && (() => {
                 const t = ((local % 150) / 150);
                 const x = interpolate(t, [0.3, 0.75], [-60, 220], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });

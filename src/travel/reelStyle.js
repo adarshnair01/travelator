@@ -1,14 +1,6 @@
 // Style values for the reel's design options (no components, so they can be shared).
 import { FONTS } from './design';
 
-const LOOK_FILTER = {
-    natural: undefined,
-    film: 'sepia(0.18) saturate(1.12) contrast(1.06) brightness(1.04)',
-    water: 'url(#lk-water)',
-    sketch: 'url(#lk-sketch)',
-    comic: 'url(#lk-comic)',
-};
-export const lookFilter = (look) => LOOK_FILTER[look];
 
 export const DROP_FRAMES = 24;
 
