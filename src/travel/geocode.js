@@ -47,23 +47,54 @@ export async function searchPlaces(query, signal) {
  * best-known sight around it when there is one (see nearbySight), so a selfie taken
  * in a temple's courtyard is tagged with the temple rather than the town.
  */
-export async function reverseLookup(lat, lng, signal, { nearby = false } = {}) {
+export async function describePlace(lat, lng, signal, { nearby = false } = {}) {
     const url = `${BASE}/reverse?format=jsonv2&zoom=18&addressdetails=1&accept-language=${encodeURIComponent(lang())}&lat=${lat}&lon=${lng}`;
     let area = null;
+    let city = null;
+    let country = null;
     try {
         const r = await politeFetch(url, signal);
         if (r && !r.error) {
-            if (isSight(r)) return r.name;
-            area = areaName(r.address) || shortName(r);
+            city = areaName(r.address) || null;
+            country = r.address?.country || null;
+            if (isSight(r)) return { name: r.name, city, country };
+            area = city || shortName(r);
         }
     } catch {
         // try the sights nearby, then coordinates
     }
     if (nearby) {
         const sight = await nearbySight(lat, lng, signal).catch(() => null);
-        if (sight) return sight;
+        if (sight) return { name: sight, city, country };
     }
-    return area || `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+    return { name: area || `${lat.toFixed(3)}, ${lng.toFixed(3)}`, city, country };
+}
+
+/** Just the name for a spot (see describePlace). */
+export const reverseLookup = async (lat, lng, signal, opts) => (await describePlace(lat, lng, signal, opts)).name;
+
+const listOf = (items, max = 3) => {
+    if (items.length <= 1) return items[0] || '';
+    if (items.length <= max) return `${items.slice(0, -1).join(', ')} & ${items.at(-1)}`;
+    return `${items.slice(0, max - 1).join(', ')} & ${items.length - (max - 1)} more`;
+};
+const uniq = (xs) => xs.filter((x, i) => x && xs.indexOf(x) === i);
+
+/**
+ * A title for a trip from its places ({ name, city, country }, in order): the
+ * countries when it spans several, else the cities when there are several, else the
+ * landmark (the first stop's name). `when` adds the month and year.
+ */
+export function tripTitle(places, when) {
+    const countries = uniq(places.map((p) => p.country));
+    const cities = uniq(places.map((p) => p.city || p.name));
+    let head;
+    if (countries.length > 1) head = listOf(countries);
+    else if (cities.length > 1) head = listOf(cities);
+    else head = places[0]?.name || 'My trip';
+    if (!when) return head;
+    const d = new Date(when);
+    return Number.isNaN(d.getTime()) ? head : `${head}, ${d.toLocaleString(undefined, { month: 'short', year: 'numeric' })}`;
 }
 
 // ---- Famous places near a spot -------------------------------------------------------

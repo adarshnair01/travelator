@@ -2,7 +2,7 @@
 // place, the title and the traced routes. Stops and title are saved in this
 // browser; photos and clips are not.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { reverseLookup } from './geocode';
+import { describePlace, tripTitle } from './geocode';
 import { getRoute, routeKey, ROUTED_MODES } from './routes';
 import { groupIntoStops, placeByTime, guessMode } from './photoTrip';
 import { TIMING, distanceKm } from './geo';
@@ -312,10 +312,13 @@ export default function useTrip() {
         state.done = 0;
         state.total = groups.length;
         const names = [];
+        const places = [];
         for (const g of groups) {
             if (cancelled.current) break;
             show(groups, names);
-            names.push(await reverseLookup(g.anchor.lat, g.anchor.lng, undefined, { nearby: true }));
+            const place = await describePlace(g.anchor.lat, g.anchor.lng, undefined, { nearby: true });
+            places.push(place);
+            names.push(place.name);
             state.done += 1;
         }
         if (cancelled.current) { items.forEach(releaseMedia); setProgress(null); return false; }
@@ -339,7 +342,7 @@ export default function useTrip() {
         setUnplaced(left);
         setFromPhotos(true);
         const first = made[0]?.when ? new Date(made[0].when) : null;
-        setTitle(first ? `${made[0].name}, ${first.toLocaleString(undefined, { month: 'short', year: 'numeric' })}` : 'My trip');
+        setTitle(tripTitle(places, first));
         setMessage([note, failed ? `${plural(failed, 'file')} couldn't be opened in this browser.` : ''].filter(Boolean).join(' '));
         askSections(items.filter((m) => used.has(m.id)));
         setProgress(null);
