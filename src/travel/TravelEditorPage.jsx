@@ -1,5 +1,5 @@
 // Travelator: start, read a dropped trip, plan or review the stops, then the reel.
-// Each screen has its own address (#/, #/plan, #/reel) so the browser's back
+// Each screen has its own address (#/, #/plan, #/design, #/reel) so the browser's back
 // button moves between them.
 import { useEffect, useState } from 'react';
 import useTrip from './useTrip';
@@ -7,19 +7,11 @@ import StartPage from './StartPage';
 import ReadingView from './ReadingView';
 import Planner from './Planner';
 import ReelView from './ReelView';
-import { THEMES, DEFAULT_THEME } from './themes';
+import DesignView from './DesignView';
+import { loadDesign, saveDesign } from './design';
+import { emptySound } from './soundModel';
 
-const THEME_KEY = 'travel-reel-theme';
-const loadThemeKey = () => {
-    try {
-        const k = localStorage.getItem(THEME_KEY);
-        return THEMES[k] ? k : DEFAULT_THEME;
-    } catch {
-        return DEFAULT_THEME;
-    }
-};
-
-const VIEWS = ['start', 'reading', 'plan', 'reel'];
+const VIEWS = ['start', 'reading', 'plan', 'design', 'reel'];
 const viewFromHash = () => {
     const v = window.location.hash.replace(/^#\/?/, '');
     return VIEWS.includes(v) ? v : 'start';
@@ -31,11 +23,13 @@ export default function TravelEditorPage() {
         const v = viewFromHash();
         // A reload mid-way: reading can't resume, and the reel needs at least two stops
         if (v === 'reading') return 'start';
-        if (v === 'reel' && trip.stops.length < 2) return trip.stops.length ? 'plan' : 'start';
+        if ((v === 'reel' || v === 'design') && trip.stops.length < 2) return trip.stops.length ? 'plan' : 'start';
         return v;
     });
-    const [theme, setTheme] = useState(loadThemeKey);
-    useEffect(() => { try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage blocked */ } }, [theme]);
+    // How the reel looks is saved in this browser; its sound (songs, recordings) is not
+    const [design, setDesign] = useState(loadDesign);
+    useEffect(() => saveDesign(design), [design]);
+    const [sound, setSound] = useState(emptySound);
     useEffect(() => { document.title = 'Travelator · Trip reel maker'; }, []);
 
     const go = (v, replace = false) => {
@@ -62,8 +56,16 @@ export default function TravelEditorPage() {
     if (view === 'reading' && trip.progress) {
         return <ReadingView progress={trip.progress} onCancel={() => { trip.cancelBuild(); go('start', true); }} onHome={() => { trip.cancelBuild(); go('start', true); }} />;
     }
-    if (view === 'plan' || (view === 'reel' && trip.stops.length < 2)) {
-        return <Planner trip={trip} onReel={() => go('reel')} onHome={() => go('start')} onPhotos={() => go('start')} />;
+    if (view === 'plan' || ((view === 'reel' || view === 'design') && trip.stops.length < 2)) {
+        return <Planner trip={trip} onReel={() => go('design')} onHome={() => go('start')} onPhotos={() => go('start')} />;
+    }
+    if (view === 'design') {
+        return (
+            <DesignView
+                trip={trip} design={design} setDesign={setDesign} sound={sound} setSound={setSound}
+                onBack={() => go('plan')} onNext={() => go('reel')} onHome={() => go('start')}
+            />
+        );
     }
     if (view === 'reel') {
         return (
@@ -73,10 +75,10 @@ export default function TravelEditorPage() {
                 routes={trip.routes}
                 keys={trip.keys}
                 fromPhotos={trip.fromPhotos}
-                onBack={() => go('plan')}
+                onBack={() => go('design')}
                 onHome={() => go('start')}
-                theme={theme}
-                onTheme={setTheme}
+                design={design}
+                sound={sound}
             />
         );
     }

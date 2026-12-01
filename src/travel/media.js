@@ -98,4 +98,4 @@ export function releaseMedia(item) {
 }
 
 /** What the reel needs for one item at a stop. */
-export const reelItem = (m) => (m.kind === 'video' ? { src: m.url, video: true, frames: m.frames, last: m.last } : m.url);
+export const reelItem = (m) => (m.kind === 'video' ? { src: m.url, video: true, frames: m.frames, last: m.last, thumb: m.thumb } : m.url);

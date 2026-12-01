@@ -66,7 +66,7 @@ export default function ReadingView({ progress, onCancel, onHome }) {
         <div className="flex min-h-screen flex-col bg-canvas">
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-white px-4 py-3 sm:px-6">
                 <Logo small onClick={onHome} />
-                <Stepper steps={['Add files', 'Review trip', 'Reel']} current={0} />
+                <Stepper steps={['Add files', 'Review trip', 'Design', 'Reel']} current={0} />
                 <button type="button" onClick={onCancel} className="px-2 py-2 text-sm font-semibold text-ink-2 hover:text-ink">Cancel</button>
             </header>
 

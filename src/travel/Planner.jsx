@@ -164,7 +164,7 @@ const CTA = ({ ready, busy, onClick, wide }) => (
         disabled={!ready}
         className={`group flex items-center justify-between gap-3 rounded-full bg-sea font-bold text-white shadow-cta disabled:cursor-not-allowed disabled:bg-line disabled:text-muted disabled:shadow-none ${wide ? 'w-full py-1.5 pl-5 pr-1.5 text-base' : 'py-1.5 pl-[18px] pr-1.5 text-[15px]'}`}
     >
-        {busy ? 'Tracing routes…' : 'Make my reel'}
+        {busy ? 'Tracing routes…' : 'Design my reel'}
         <span className={`flex items-center justify-center rounded-full bg-white text-sea transition-transform group-enabled:group-hover:translate-x-0.5 ${wide ? 'h-10 w-10' : 'h-[34px] w-[34px]'} group-disabled:text-line-2`}>
             {busy ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <ArrowRight size={17} strokeWidth={2.6} aria-hidden="true" />}
         </span>
@@ -512,7 +512,7 @@ export default function Planner({ trip, onReel, onHome, onPhotos }) {
                         className="min-w-0 max-w-[60vw] rounded-lg md:max-w-[340px] border border-transparent bg-transparent px-2 py-1.5 text-[17px] font-bold outline-none hover:border-line focus:border-sea"
                     />
                 </div>
-                <Stepper steps={fromPhotos ? ['Add files', 'Review trip', 'Reel'] : ['Plan trip', 'Reel']} current={fromPhotos ? 1 : 0} />
+                <Stepper steps={fromPhotos ? ['Add files', 'Review trip', 'Design', 'Reel'] : ['Plan trip', 'Design', 'Reel']} current={fromPhotos ? 1 : 0} />
                 <div className="hidden md:block"><CTA ready={ready} busy={busy} onClick={onReel} /></div>
             </header>
 

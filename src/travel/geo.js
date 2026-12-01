@@ -2,6 +2,28 @@
 
 export const REEL = { width: 1080, height: 1920, fps: 30 };
 
+// The frame the map is drawn in, for each size and layout. top/bottom (and left/right)
+// keep routes clear of the title and stats; stop is where a stop sits on arrival
+// when it has photos, stopBare when it has none.
+export const SIZES = { v: { w: 1080, h: 1920 }, w: { w: 1920, h: 1080 } };
+export function makeView(size = 'v', layout = 'story') {
+    const { w, h } = SIZES[size] || SIZES.v;
+    if (layout === 'photo') {
+        const vertical = size !== 'w';
+        return {
+            w, h, size, layout, top: 110, bottom: 110, left: 60, right: 60,
+            stop: vertical ? { x: w / 2, y: h * 0.9 } : { x: w * 0.9, y: h / 2 },
+            stopBare: { x: w / 2, y: h * 0.55 },
+            zone: vertical ? { x: 0, y: 0, w, h: h * 0.8 } : { x: 0, y: 0, w: w * 0.8, h },
+            strip: vertical ? { x: 0, y: h * 0.8, w, h: h * 0.2 } : { x: w * 0.8, y: 0, w: w * 0.2, h },
+        };
+    }
+    return size === 'w'
+        ? { w, h, size, layout, top: 230, bottom: 180, left: 0, right: 0, stop: { x: 560, y: 640 }, stopBare: { x: 760, y: 600 } }
+        : { w, h, size, layout, top: 260, bottom: 300, left: 0, right: 0, stop: { x: w / 2, y: 560 }, stopBare: { x: w / 2, y: 800 } };
+}
+const DEFAULT_VIEW = makeView();
+
 export const MODES = {
     flight: { label: 'Flight', color: '#f0c34e' },
     train: { label: 'Train', color: '#7cc4f5' },
@@ -31,10 +53,10 @@ export const mercY = (lat) => {
 // Camera = centre in Mercator units + scale in pixels per radian.
 const MIN_SCALE = 170; // whole world
 const MAX_SCALE = 60000; // roughly 110 km across the reel
-const MAP_TOP = 260; // space kept clear for the title band
-const MAP_BOTTOM = 300; // and for the stats band
+export const MAX_ZOOM = MAX_SCALE;
 
-export function fitCamera(points, { pad = 160, minSpanKm = 40, maxScale = MAX_SCALE } = {}) {
+export function fitCamera(points, { pad = 160, minSpanKm = 40, maxScale = MAX_SCALE, view = DEFAULT_VIEW } = {}) {
+    const { w, h, top, bottom, left = 0, right = 0 } = view;
     const xs = points.map((p) => mercX(p.lng));
     const ys = points.map((p) => mercY(p.lat));
     let minX = Math.min(...xs), maxX = Math.max(...xs);
@@ -43,20 +65,20 @@ export function fitCamera(points, { pad = 160, minSpanKm = 40, maxScale = MAX_SC
     const minSpan = minSpanKm / R_EARTH_KM;
     if (maxX - minX < minSpan) { const c = (minX + maxX) / 2; minX = c - minSpan / 2; maxX = c + minSpan / 2; }
     if (maxY - minY < minSpan) { const c = (minY + maxY) / 2; minY = c - minSpan / 2; maxY = c + minSpan / 2; }
-    const availW = REEL.width - 2 * pad;
-    const availH = REEL.height - MAP_TOP - MAP_BOTTOM - 2 * pad;
+    const availW = w - left - right - 2 * pad;
+    const availH = h - top - bottom - 2 * pad;
     const scale = Math.max(MIN_SCALE, Math.min(maxScale, availW / (maxX - minX), availH / (maxY - minY)));
     // Centre the box in the space between the bands
-    const cx = (minX + maxX) / 2;
+    const cx = (minX + maxX) / 2 + ((right - left) / 2) / scale;
     // Shift so the box is centred in the space between the bands (screen y grows downwards)
-    const cy = (minY + maxY) / 2 - ((MAP_BOTTOM - MAP_TOP) / 2) / scale;
-    return { cx, cy, scale };
+    const cy = (minY + maxY) / 2 - ((bottom - top) / 2) / scale;
+    return { cx, cy, scale, w, h };
 }
 
 export function project(cam, lng, lat) {
     return [
-        REEL.width / 2 + (mercX(lng) - cam.cx) * cam.scale,
-        REEL.height / 2 - (mercY(lat) - cam.cy) * cam.scale,
+        (cam.w || REEL.width) / 2 + (mercX(lng) - cam.cx) * cam.scale,
+        (cam.h || REEL.height) / 2 - (mercY(lat) - cam.cy) * cam.scale,
     ];
 }
 
@@ -66,6 +88,7 @@ export function lerpCamera(a, b, t) {
         cx: a.cx + (b.cx - a.cx) * t,
         cy: a.cy + (b.cy - a.cy) * t,
         scale: Math.exp(Math.log(a.scale) + (Math.log(b.scale) - Math.log(a.scale)) * t),
+        w: b.w, h: b.h,
     };
 }
 
@@ -122,16 +145,16 @@ export const legFrames = (km) => Math.round(Math.min(150, 66 + 32 * Math.log10(1
  * Returns { segments, durationInFrames, totals } where every segment has
  * { type, start, dur, cam, ... } and legs carry their distance.
  */
-export function buildTimeline(rawStops) {
+export function buildTimeline(rawStops, { view = DEFAULT_VIEW, intro = true } = {}) {
     // Unwrap longitudes along the route once, so every leg takes the short way round
     const stops = [];
     rawStops.forEach((s, i) => stops.push(i ? unwrapLeg(stops[i - 1], s) : s));
     const segments = [];
     let t = 0;
-    const overview = fitCamera(stops, { pad: 170 });
+    const overview = fitCamera(stops, { pad: 170, view });
     const push = (seg) => { segments.push({ ...seg, start: t }); t += seg.dur; };
 
-    push({ type: 'intro', dur: TIMING.intro, cam: overview });
+    push({ type: 'intro', dur: intro ? TIMING.intro : 24, cam: overview, titleCard: intro });
 
     let travelled = 0;
     const byMode = { flight: 0, train: 0, car: 0, bike: 0, bus: 0, ferry: 0 };
@@ -141,7 +164,7 @@ export function buildTimeline(rawStops) {
             const to = stop;
             const km = distanceKm(from, stop);
             const mode = MODES[stop.mode] ? stop.mode : 'car';
-            const legCam = fitCamera([from, to], { pad: 180 });
+            const legCam = fitCamera([from, to], { pad: 180, view });
             const route = mode !== 'flight' && Array.isArray(stop.route) && stop.route.length > 1 ? unwrapRoute(from, stop.route) : null;
             const wayPhotos = (stop.wayPhotos || []).slice(0, TIMING.maxWayPhotos);
             const moveDur = legFrames(km);
@@ -157,11 +180,11 @@ export function buildTimeline(rawStops) {
         // Zoom in a little on arrival (never past city level) and put the stop in the
         // upper part of the frame, leaving the lower part for photo cards.
         const scale = Math.min(MAX_SCALE, Math.max(prevCam.scale * 1.5, 2500));
-        const stopY = photos.length ? 560 : 800;
+        const at = photos.length ? view.stop : view.stopBare;
         const stopCam = {
-            cx: mercX(stop.lng),
-            cy: mercY(stop.lat) + (stopY - REEL.height / 2) / scale,
-            scale,
+            cx: mercX(stop.lng) - (at.x - view.w / 2) / scale,
+            cy: mercY(stop.lat) + (at.y - view.h / 2) / scale,
+            scale, w: view.w, h: view.h,
         };
         const mediaDur = photos.reduce((n, p) => n + mediaFrames(p), 0);
         push({ type: 'stop', index: i, photos, kmBefore: travelled, dur: TIMING.stopBase + mediaDur, cam: stopCam });

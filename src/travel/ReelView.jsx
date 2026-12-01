@@ -1,77 +1,52 @@
-// The finished reel: play it, pick a map style, and save the video file.
+// The finished reel: play it, then save it as a video file (in one or both sizes).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Player } from '@remotion/player';
-import { ArrowLeft, Download, Film, Loader2 } from 'lucide-react';
+import { ArrowLeft, Download, Film, Loader2, Pencil } from 'lucide-react';
 import { TravelReel } from './TravelReel';
-import { REEL, buildTimeline } from './geo';
+import { REEL, SIZES, buildTimeline, makeView } from './geo';
 import { loadWorld } from './world';
-import { THEMES } from './themes';
-import { reelItem } from './media';
+import { loadDesignFonts, summaryOf } from './design';
+import { reelStops } from './reelInput';
+import { reelSound } from './soundModel';
 import Logo from './ui/Logo';
 import Stepper from './ui/Stepper';
 
-async function pickFormat(renderer) {
+async function pickFormat(renderer, withAudio) {
     try {
         const mp4 = await renderer.getEncodableVideoCodecs('mp4');
-        if (mp4.includes('h264')) return { container: 'mp4', videoCodec: 'h264', ext: 'mp4' };
+        const audioOk = !withAudio || (await renderer.getEncodableAudioCodecs('mp4')).includes('aac');
+        if (mp4.includes('h264') && audioOk) return { container: 'mp4', videoCodec: 'h264', audioCodec: withAudio ? 'aac' : null, ext: 'mp4' };
     } catch {
         // fall through
     }
     const webm = await renderer.getEncodableVideoCodecs('webm');
     const codec = ['vp9', 'vp8', 'av1'].find((c) => webm.includes(c));
     if (!codec) throw new Error('This browser cannot encode video. Try a recent Chrome, Edge or Safari.');
-    return { container: 'webm', videoCodec: codec, ext: 'webm' };
+    return { container: 'webm', videoCodec: codec, audioCodec: withAudio ? 'opus' : null, ext: 'webm' };
 }
 
-// A small preview of each map style: its sea, land and route colours
-const ThemeSwatch = ({ t }) => (
-    <svg viewBox="0 0 64 40" className="h-10 w-16 rounded-lg" aria-hidden="true">
-        <rect width="64" height="40" fill={t.sea} />
-        <path d="M0 26 C14 18 22 30 34 20 S54 10 64 14 V40 H0 Z" fill={t.land} stroke={t.landStroke || 'none'} strokeWidth={t.landStroke ? 1.5 : 0} />
-        <path d="M8 32 C20 24 34 30 52 12" fill="none" stroke="#ef5b6f" strokeWidth="3" strokeLinecap="round" />
-        <circle cx="52" cy="12" r="4" fill="#f0c34e" stroke={t.landStrokeWidth >= 3 ? '#000' : '#fff'} strokeWidth="1.5" />
-    </svg>
-);
+const SIZE_INFO = {
+    v: { label: 'Vertical 9:16', note: '1080 × 1920 · Reels, Shorts, Stories' },
+    w: { label: 'Wide 16:9', note: '1920 × 1080 · YouTube, TV, laptop' },
+};
 
-const ThemePicker = ({ value, onChange }) => (
-    <div className="flex flex-col gap-2">
-        <p className="m-0 text-xs font-bold tracking-[0.08em] text-muted">MAP STYLE</p>
-        <div role="radiogroup" aria-label="Map style" className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {Object.entries(THEMES).map(([key, t]) => (
-                <button
-                    key={key}
-                    type="button"
-                    role="radio"
-                    aria-checked={value === key}
-                    onClick={() => onChange(key)}
-                    className={`flex flex-col items-center gap-1 rounded-xl border bg-white p-2 text-xs font-bold transition-colors ${value === key ? 'border-2 border-sea text-ink' : 'border-line text-ink-3 hover:border-line-2'}`}
-                >
-                    <ThemeSwatch t={t} />
-                    {t.label}
-                </button>
-            ))}
-        </div>
-    </div>
-);
-
-export default function ReelView({ title, stops, routes, keys, fromPhotos, onBack, onHome, theme, onTheme }) {
+export default function ReelView({ title, stops, routes, keys, fromPhotos, onBack, onHome, design, sound }) {
     const [ready, setReady] = useState(false);
-    const [exporting, setExporting] = useState(null); // { progress } while rendering
-    const [download, setDownload] = useState(null);
+    const [both, setBoth] = useState(false);
+    const [exporting, setExporting] = useState(null); // { progress, label } while rendering
+    const [downloads, setDownloads] = useState([]);
     const [error, setError] = useState('');
     const abortRef = useRef(null);
+    const other = design.size === 'v' ? 'w' : 'v';
 
-    const inputProps = useMemo(() => ({
-        title,
-        theme,
-        stops: stops.map((s, i) => ({
-            name: s.name, lat: s.lat, lng: s.lng, mode: s.mode,
-            route: keys[i] ? routes[keys[i]] || null : null,
-            photos: s.media.map(reelItem),
-            wayPhotos: i > 0 ? s.wayPhotos.map((p) => p.url) : [],
-        })),
-    }), [title, stops, theme, routes, keys]);
-    const duration = useMemo(() => buildTimeline(inputProps.stops).durationInFrames, [inputProps]);
+    const rStops = useMemo(() => reelStops(stops, routes, keys), [stops, routes, keys]);
+    const rSound = useMemo(() => reelSound(sound), [sound]);
+    const inputFor = (size) => ({ title, stops: rStops, design: { ...design, size }, sound: rSound });
+    const inputProps = useMemo(() => ({ title, stops: rStops, design, sound: rSound }), [title, rStops, design, rSound]);
+    const durationFor = (size) => buildTimeline(rStops, { view: makeView(size, design.layout), intro: design.intro }).durationInFrames;
+    const duration = useMemo(() => buildTimeline(rStops, { view: makeView(design.size, design.layout), intro: design.intro }).durationInFrames, [rStops, design]);
+    const photos = stops.reduce((n, s) => n + s.media.filter((m) => m.kind === 'photo').length, 0);
+    const clips = stops.reduce((n, s) => n + s.media.filter((m) => m.kind === 'video').length, 0);
 
     useEffect(() => {
         loadWorld().then(() => setReady(true)).catch(() => setError('Could not load the world map.'));
@@ -79,34 +54,39 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
 
     useEffect(() => () => {
         abortRef.current?.abort();
-        if (download) URL.revokeObjectURL(download.url);
-    }, [download]);
+        downloads.forEach((d) => URL.revokeObjectURL(d.url));
+    }, [downloads]);
 
     const startExport = async () => {
         setError('');
-        setDownload(null);
+        setDownloads([]);
         const controller = new AbortController();
         abortRef.current = controller;
-        setExporting({ progress: 0 });
+        const sizes = both ? [design.size, other] : [design.size];
+        const made = [];
         try {
-            // Make sure the comic and manga lettering is loaded before any frame is drawn
-            await document.fonts?.load('40px "Bangers"').catch(() => {});
+            await loadDesignFonts(design);
             const renderer = await import('@remotion/web-renderer');
-            const format = await pickFormat(renderer);
-            const result = await renderer.renderMediaOnWeb({
-                composition: { id: 'travel-reel', component: TravelReel, width: REEL.width, height: REEL.height, fps: REEL.fps, durationInFrames: duration },
-                inputProps,
-                container: format.container,
-                videoCodec: format.videoCodec,
-                muted: true,
-                videoBitrate: 'high',
-                signal: controller.signal,
-                licenseKey: 'free-license',
-                onProgress: (p) => setExporting({ progress: p.progress }),
-            });
-            const blob = await result.getBlob();
+            const format = await pickFormat(renderer, Boolean(rSound));
             const safe = title.trim().replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'trip';
-            setDownload({ url: URL.createObjectURL(blob), name: `${safe}-reel.${format.ext}`, size: blob.size });
+            for (const [i, size] of sizes.entries()) {
+                const label = sizes.length > 1 ? `${SIZE_INFO[size].label} (${i + 1} of ${sizes.length})` : '';
+                setExporting({ progress: 0, label });
+                const result = await renderer.renderMediaOnWeb({
+                    composition: { id: 'travel-reel', component: TravelReel, width: SIZES[size].w, height: SIZES[size].h, fps: REEL.fps, durationInFrames: durationFor(size) },
+                    inputProps: inputFor(size),
+                    container: format.container,
+                    videoCodec: format.videoCodec,
+                    ...(rSound ? { audioCodec: format.audioCodec } : { muted: true }),
+                    videoBitrate: 'high',
+                    signal: controller.signal,
+                    licenseKey: 'free-license',
+                    onProgress: (p) => setExporting({ progress: p.progress, label }),
+                });
+                const blob = await result.getBlob();
+                made.push({ url: URL.createObjectURL(blob), name: `${safe}-reel-${size === 'v' ? '9x16' : '16x9'}.${format.ext}`, size: blob.size, label: SIZE_INFO[size].label });
+                setDownloads([...made]);
+            }
         } catch (e) {
             if (e?.name !== 'AbortError' && !controller.signal.aborted) setError(e?.message || 'Export failed.');
         } finally {
@@ -115,58 +95,83 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
         }
     };
 
+    const vertical = design.size === 'v';
+
     return (
         <div className="min-h-screen bg-canvas">
             <header className="flex items-center justify-between gap-3 border-b border-line bg-white px-4 py-3 sm:px-6">
                 <Logo small onClick={onHome} />
-                <Stepper steps={fromPhotos ? ['Add files', 'Review trip', 'Reel'] : ['Plan trip', 'Reel']} current={fromPhotos ? 2 : 1} />
+                <Stepper steps={fromPhotos ? ['Add files', 'Review trip', 'Design', 'Reel'] : ['Plan trip', 'Design', 'Reel']} current={fromPhotos ? 3 : 2} />
                 <button type="button" onClick={onBack} className="flex min-h-[40px] items-center gap-1.5 text-sm font-semibold text-ink-2 hover:text-ink">
-                    <ArrowLeft size={16} aria-hidden="true" /> Back to editing
+                    <ArrowLeft size={16} aria-hidden="true" /> Back to design
                 </button>
             </header>
-            <div className="mx-auto flex max-w-5xl flex-col items-center gap-8 px-4 py-6 lg:flex-row lg:items-start lg:py-10">
-                <div className="w-full max-w-[380px] shrink-0 overflow-hidden rounded-[28px] bg-ink p-2 shadow-[0_30px_60px_rgba(16,24,40,0.22)]">
-                    <div className="overflow-hidden rounded-[22px]">
+            <div className={`mx-auto flex max-w-6xl flex-col items-center gap-8 px-4 py-6 lg:flex-row lg:items-start lg:justify-center lg:py-10 ${vertical ? '' : 'lg:flex-col lg:items-center'}`}>
+                <div className={`w-full shrink-0 overflow-hidden bg-ink p-2 shadow-[0_30px_60px_rgba(16,24,40,0.22)] ${vertical ? 'max-w-[380px] rounded-[28px]' : 'max-w-[860px] rounded-2xl'}`}>
+                    <div className={`overflow-hidden ${vertical ? 'rounded-[22px]' : 'rounded-[10px]'}`}>
                         {ready ? (
                             <Player
                                 component={TravelReel}
                                 inputProps={inputProps}
                                 durationInFrames={duration}
                                 fps={REEL.fps}
-                                compositionWidth={REEL.width}
-                                compositionHeight={REEL.height}
-                                style={{ width: '100%', aspectRatio: '9 / 16' }}
+                                compositionWidth={SIZES[design.size].w}
+                                compositionHeight={SIZES[design.size].h}
+                                style={{ width: '100%', aspectRatio: vertical ? '9 / 16' : '16 / 9' }}
                                 controls
                                 autoPlay
                                 loop
                                 acknowledgeRemotionLicense
                             />
                         ) : (
-                            <div className="flex aspect-[9/16] items-center justify-center bg-white text-muted">
+                            <div className={`flex items-center justify-center bg-white text-muted ${vertical ? 'aspect-[9/16]' : 'aspect-video'}`}>
                                 <Loader2 className="animate-spin" aria-hidden="true" /> <span className="ml-2">Loading map…</span>
                             </div>
                         )}
                     </div>
                 </div>
 
-                <div className="flex w-full flex-1 flex-col gap-5">
+                <div className={`flex w-full flex-col gap-5 ${vertical ? 'lg:max-w-[460px]' : 'max-w-[860px]'}`}>
                     <div className="flex flex-col gap-1.5">
                         <h1 className="m-0 text-3xl font-extrabold tracking-[-0.02em]">{title}</h1>
                         <p className="m-0 text-ink-3">
-                            {stops.length} stops · {(duration / REEL.fps).toFixed(0)} second reel · 1080 × 1920, ready for Reels, Shorts and Stories.
+                            {stops.length} stops · {photos} photos{clips ? ` · ${clips} clips` : ''} · a {(duration / REEL.fps).toFixed(0)} second reel{rSound ? ' with sound' : ''}
                         </p>
                     </div>
 
-                    {!exporting && <ThemePicker value={theme} onChange={(k) => { setDownload(null); onTheme(k); }} />}
+                    <div className="flex flex-col gap-2.5 rounded-2xl border border-line bg-white p-4">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold tracking-[0.08em] text-muted">YOUR DESIGN</span>
+                            <button type="button" onClick={onBack} className="flex items-center gap-1 text-[13px] font-bold text-sea"><Pencil size={14} aria-hidden="true" /> Change</button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                            {[...summaryOf(design), ...(sound.music ? [`Music: ${sound.music.name}`] : []), ...(sound.takes.length ? [`${sound.takes.length} voice-over ${sound.takes.length === 1 ? 'take' : 'takes'}`] : [])].map((x) => (
+                                <span key={x} className="max-w-full truncate rounded-full bg-[#f2f4f7] px-2.5 py-1 text-xs font-bold text-ink-2">{x}</span>
+                            ))}
+                        </div>
+                    </div>
 
-                    {!exporting && !download && (
+                    {!exporting && (
+                        <div className="flex flex-col gap-2.5">
+                            <span className="text-xs font-bold tracking-[0.08em] text-muted">SAVE AS</span>
+                            <div className="flex items-center gap-3 rounded-[14px] border-2 border-sea bg-white px-3.5 py-3 shadow-[0_0_0_4px_#e6f4f8]">
+                                <span className="flex-1"><b className="text-sm">{SIZE_INFO[design.size].label}</b><br /><span className="text-xs text-muted">{SIZE_INFO[design.size].note}</span></span>
+                            </div>
+                            <label className="flex cursor-pointer items-center gap-3 rounded-[14px] border border-line bg-white px-3.5 py-3">
+                                <input type="checkbox" checked={both} onChange={(e) => setBoth(e.target.checked)} className="h-5 w-5 accent-[#1f7a99]" />
+                                <span className="flex-1"><b className="text-sm">Also make the {SIZE_INFO[other].label.toLowerCase()} version</b><br /><span className="text-xs text-muted">{SIZE_INFO[other].note} · the same design</span></span>
+                            </label>
+                        </div>
+                    )}
+
+                    {!exporting && (
                         <button
                             type="button"
                             onClick={startExport}
                             disabled={!ready}
                             className="group flex items-center justify-between gap-3 self-start rounded-full bg-sea py-1.5 pl-5 pr-1.5 font-bold text-white shadow-cta disabled:opacity-50"
                         >
-                            <span className="flex items-center gap-2"><Film size={18} aria-hidden="true" /> Create video file</span>
+                            <span className="flex items-center gap-2"><Film size={18} aria-hidden="true" /> {downloads.length ? 'Make it again' : both ? 'Create both video files' : 'Create video file'}</span>
                             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-sea"><Download size={18} aria-hidden="true" /></span>
                         </button>
                     )}
@@ -174,7 +179,7 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
                     {exporting && (
                         <div className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-card" aria-live="polite">
                             <div className="flex items-center justify-between text-sm font-semibold">
-                                <span className="flex items-center gap-2"><Loader2 size={16} className="animate-spin text-sea" aria-hidden="true" /> Rendering your reel…</span>
+                                <span className="flex items-center gap-2"><Loader2 size={16} className="animate-spin text-sea" aria-hidden="true" /> Rendering your reel{exporting.label ? `: ${exporting.label}` : ''}…</span>
                                 <span className="tabular-nums">{Math.round(exporting.progress * 100)}%</span>
                             </div>
                             <div className="h-2 overflow-hidden rounded-full bg-[#f2f4f7]">
@@ -185,12 +190,13 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
                         </div>
                     )}
 
-                    {download && (
-                        <div className="flex flex-wrap items-center gap-3">
-                            <a href={download.url} download={download.name} className="inline-flex items-center gap-2 rounded-full bg-sea px-6 py-3 font-bold text-white shadow-cta hover:bg-sea-deep">
-                                <Download size={18} aria-hidden="true" /> Download {download.name} ({(download.size / 1e6).toFixed(1)} MB)
-                            </a>
-                            <button type="button" onClick={startExport} className="text-sm font-semibold text-ink-3 hover:text-ink">Make it again</button>
+                    {downloads.length > 0 && (
+                        <div className="flex flex-col gap-2">
+                            {downloads.map((d) => (
+                                <a key={d.url} href={d.url} download={d.name} className="inline-flex items-center gap-2 self-start rounded-full bg-sea px-6 py-3 font-bold text-white shadow-cta hover:bg-sea-deep">
+                                    <Download size={18} aria-hidden="true" /> {d.label}: {d.name} ({(d.size / 1e6).toFixed(1)} MB)
+                                </a>
+                            ))}
                         </div>
                     )}
 
