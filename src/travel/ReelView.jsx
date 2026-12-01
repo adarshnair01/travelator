@@ -49,13 +49,17 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
         loadWorld().then(() => setReady(true)).catch(() => setError('Could not load the world map.'));
     }, []);
 
+    // Leaving the page cancels an export in progress and frees the finished files
+    const madeUrls = useRef([]);
     useEffect(() => () => {
         abortRef.current?.abort();
-        downloads.forEach((d) => URL.revokeObjectURL(d.url));
-    }, [downloads]);
+        madeUrls.current.forEach((u) => URL.revokeObjectURL(u));
+    }, []);
 
     const startExport = async () => {
         setError('');
+        madeUrls.current.forEach((u) => URL.revokeObjectURL(u));
+        madeUrls.current = [];
         setDownloads([]);
         const controller = new AbortController();
         abortRef.current = controller;
@@ -81,7 +85,9 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
                     onProgress: (p) => setExporting({ progress: p.progress, label }),
                 });
                 const blob = await result.getBlob();
-                made.push({ url: URL.createObjectURL(blob), name: `${safe}-reel-${size === 'v' ? '9x16' : '16x9'}.${format.ext}`, size: blob.size, label: SIZE_INFO[size].label });
+                const url = URL.createObjectURL(blob);
+                madeUrls.current.push(url);
+                made.push({ url, name: `${safe}-reel-${size === 'v' ? '9x16' : '16x9'}.${format.ext}`, size: blob.size, label: SIZE_INFO[size].label });
                 setDownloads([...made]);
             }
         } catch (e) {
