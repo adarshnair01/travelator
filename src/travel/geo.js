@@ -93,6 +93,8 @@ export function lerpCamera(a, b, t) {
 }
 
 export const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+// A sharper ease for travel and camera moves: a whip from one place to the next.
+export const easeExpo = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5 ? 2 ** (20 * t - 10) / 2 : (2 - 2 ** (-20 * t + 10)) / 2);
 export const clamp01 = (t) => Math.max(0, Math.min(1, t));
 
 // When a leg crosses the date line, move the end point by 360 degrees so the
@@ -122,12 +124,12 @@ function unwrapRoute(from, route) {
 // ---- Timeline -------------------------------------------------------------
 
 export const TIMING = {
-    intro: 75,
-    stopBase: 45,
+    intro: 54,
+    stopBase: 18,
     perPhoto: 48,
     maxPhotos: 4, // photos and clips together
     maxClip: 150, // a clip plays for at most 5 seconds (the section the user picks)
-    wayPhoto: 54, // pause on a leg for each photo taken on the way
+    wayPhoto: 36, // pause on a leg for each photo taken on the way
     maxWayPhotos: 3,
     outro: 120,
 };
@@ -138,7 +140,8 @@ export const mediaFrames = (item) => (item && typeof item === 'object' && item.v
     ? Math.max(TIMING.perPhoto, Math.min(TIMING.maxClip, Math.round(item.frames || TIMING.maxClip)))
     : TIMING.perPhoto);
 
-export const legFrames = (km) => Math.round(Math.min(150, 66 + 32 * Math.log10(1 + km / 20)));
+// Travel between two places: a quarter of the original pacing (about 0.55 to 1.25 seconds).
+export const legFrames = (km) => Math.round(Math.min(150, 66 + 32 * Math.log10(1 + km / 20)) / 4);
 
 /**
  * Build the reel's timeline from the stops.
@@ -215,8 +218,8 @@ export function cameraAt(segments, frame) {
     const i = segmentAt(segments, frame);
     const seg = segments[i];
     if (i === 0) return seg.cam;
-    const blend = Math.min(36, seg.dur * 0.55);
-    const t = easeInOut(clamp01((frame - seg.start) / blend));
+    const blend = Math.min(12, seg.dur * 0.5);
+    const t = easeExpo(clamp01((frame - seg.start) / blend));
     return lerpCamera(segments[i - 1].cam, seg.cam, t);
 }
 
@@ -224,12 +227,23 @@ export function cameraAt(segments, frame) {
 // With photos taken on the way, it eases into a stop at evenly spaced points along
 // the route, waits there while the photo shows, then carries on.
 export const wayPoint = (seg, k) => (k + 1) / (seg.wayPhotos.length + 1);
+// The vehicle sets off almost at once and arrives with a little time to spare.
+const LEG_DELAY = 0.1;
+const LEG_MOVE = 0.8;
+
+// Camera zoom during a leg: it pulls back towards mid-leg and punches in on arrival
+// (1 = no change). Applied on top of the leg's camera for the motion-graphics look.
+export function legZoom(seg, frame) {
+    if (seg.type !== 'leg') return 1;
+    const t = clamp01((frame - seg.start) / seg.dur);
+    return 1 - 0.2 * Math.sin(Math.PI * t) ** 2;
+}
 
 function legPlan(seg) {
     const n = seg.wayPhotos?.length || 0;
     const base = seg.moveDur ?? seg.dur;
-    const delay = base * 0.18;
-    const move = base * 0.72;
+    const delay = base * LEG_DELAY;
+    const move = base * LEG_MOVE;
     const marks = [0, ...Array.from({ length: n }, (_, k) => (k + 1) / (n + 1)), 1];
     const pieces = [];
     let t = delay;
@@ -246,12 +260,12 @@ export function legProgress(seg, frame) {
     const local = frame - seg.start;
     if (!seg.wayPhotos?.length) {
         const t = local / seg.dur;
-        return easeInOut(clamp01((t - 0.18) / 0.72));
+        return easeExpo(clamp01((t - LEG_DELAY) / LEG_MOVE));
     }
     const pieces = legPlan(seg);
     if (local <= pieces[0].start) return 0;
     for (const p of pieces) {
-        if (local <= p.start + p.frames) return p.from + (p.to - p.from) * easeInOut(clamp01((local - p.start) / p.frames));
+        if (local <= p.start + p.frames) return p.from + (p.to - p.from) * easeExpo(clamp01((local - p.start) / p.frames));
         if (local < p.start + p.frames + TIMING.wayPhoto && p.to < 1) return p.to;
     }
     return 1;

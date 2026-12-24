@@ -49,7 +49,7 @@ export const PRESETS = [
 
 export const DEFAULT_DESIGN = {
     size: 'v', layout: 'photo', ...PRESETS[0].v,
-    intro: true, bars: true, stats: true, dates: true, outro: true,
+    intro: true, bars: true, stats: true, dates: true, outro: true, motion: true,
 };
 
 const pick = (v, table, fallback) => (Object.prototype.hasOwnProperty.call(table, v) ? v : fallback);
@@ -67,6 +67,7 @@ export function normalizeDesign(d = {}) {
         pframe: pick(x.pframe, PHOTO_FRAMES, 'bleed'),
         tag: pick(x.tag, TAGS, 'glass'),
         intro: x.intro !== false, bars: x.bars !== false, stats: x.stats !== false, dates: x.dates !== false, outro: x.outro !== false,
+        motion: x.motion !== false,
     };
 }
 

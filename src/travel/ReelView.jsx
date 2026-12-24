@@ -151,7 +151,7 @@ export default function ReelView({ title, stops, routes, keys, fromPhotos, onBac
                             <button type="button" onClick={onBack} className="flex items-center gap-1 text-[13px] font-bold text-sea"><Pencil size={14} aria-hidden="true" /> Change</button>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                            {[...summaryOf(design), ...(sound.music ? [`Music: ${sound.music.name}`] : [])].map((x) => (
+                            {[...summaryOf(design), ...(sound.music ? [`Music: ${sound.music.name}`] : []), ...(rSound?.lyrics ? [`Lyrics: ${rSound.lyrics.style === 'word' ? 'word by word' : 'karaoke line'}`] : [])].map((x) => (
                                 <span key={x} className="max-w-full truncate rounded-full bg-[#f2f4f7] px-2.5 py-1 text-xs font-bold text-ink-2">{x}</span>
                             ))}
                         </div>

@@ -1,9 +1,11 @@
 // The reel's music: one song, and which part of it plays.
-// sound = { music: { url, name, dur, peaks } | null, start (seconds into the song), mvol 0..100, fadeIn, fadeOut }
+// sound = { music: { url, name, dur, peaks } | null, start (seconds into the song), mvol 0..100, fadeIn, fadeOut,
+//           lyrics (see lyrics/lyricsModel.js) }
+import { emptyLyrics, reelLyrics } from './lyrics/lyricsModel';
 
 export const MAX_SONG_MB = 5;
 
-export const emptySound = () => ({ music: null, start: 0, mvol: 80, fadeIn: true, fadeOut: true });
+export const emptySound = () => ({ music: null, start: 0, mvol: 80, fadeIn: true, fadeOut: true, lyrics: emptyLyrics() });
 
 /** Decode an audio file: its length and a list of loudness peaks for drawing. */
 export async function decodeAudio(blob, buckets = 1500) {
@@ -54,9 +56,11 @@ export const clampStart = (sound, start, reelSec) => (sound.music ? Math.max(0, 
 export function reelSound(sound, reelSec) {
     if (!sound?.music) return null;
     const len = partLength(sound, reelSec);
+    const start = clampStart(sound, sound.start, reelSec);
     return {
+        lyrics: reelLyrics(sound.lyrics, start, len),
         music: { src: sound.music.url },
-        sections: [{ id: 'song', src: clampStart(sound, sound.start, reelSec), len, at: 0 }],
+        sections: [{ id: 'song', src: start, len, at: 0 }],
         takes: [],
         mvol: sound.mvol, fadeIn: sound.fadeIn, fadeOut: sound.fadeOut,
     };

@@ -22,6 +22,8 @@ Press **Make my reel** to watch it and pick a map style (Minimal, Black & white,
 - **Editor:** React with Tailwind, Leaflet with OpenStreetMap tiles, Photon for suggestions while typing, and Nominatim for the full search and for naming clicked places (a click on a landmark is named after the landmark).
 - **Routes:** car, bike and bus legs follow real roads from the public OSRM server; train legs follow the same corridor, smoothed into long sweeps. If routing fails, a curve that stays on land is drawn instead, or a path found over the land on the world map, so routes don't cross the sea. Ferry legs do the opposite: a gentle curve that stays on water, or a path found over the sea when the coast is in the way. Flights fly an arc.
 - **Reel:** a [Remotion](https://www.remotion.dev) composition at 1080×1920, 30 fps. Roads wind, flights follow an arc, trains run on a track and ferries sail a sea lane, all drawn on a world map from `world-atlas`.
+- **Motion:** travel between places whips past in about a second. With **Bold motion graphics** on (the default, on the Design page), the camera pulls back mid-leg, speed lines and a motion smear follow the vehicle, each arrival hits with a flash, a shake and a ring burst, place names fly in letter by letter, photos whip in with a light sweep and the distance rolls like an odometer. Everything is drawn from the frame number, so the preview and the saved video match.
+- **Lyrics:** with a song added, the Music tab can show its lyrics on the reel, as a karaoke line or word by word. The words are heard in the browser by Whisper (the same code as Lyrics Studio, in `src/travel/lyrics/`); nothing is uploaded. The first run downloads the speech model from Hugging Face (about 250 MB, or 80 MB with "Faster, rougher"), and every line can be corrected before export.
 - **Export:** `@remotion/web-renderer` encodes the video in the browser; clips are drawn with `@remotion/media`.
 
 | File | What it holds |
@@ -35,6 +37,8 @@ Press **Make my reel** to watch it and pick a map style (Minimal, Black & white,
 | `src/travel/media.js` | Reading photos and clips: size, stills, length |
 | `src/travel/videoMeta.js` | Location and time from MP4/MOV files |
 | `src/travel/TravelReel.jsx` | The video composition |
+| `src/travel/motionFx.jsx`, `src/travel/motionMath.js` | Motion graphics: speed lines, arrival hits, flying letters, rolling numbers, wipes |
+| `src/travel/reelLyrics.jsx`, `src/travel/ui/LyricsPanel.jsx`, `src/travel/lyrics/` | Lyrics: the captions on the reel, the Music tab controls, and the speech recognition worker |
 | `src/travel/geo.js` | Map camera, timeline and route curves |
 | `src/travel/geocode.js` | Place search, suggestions while typing and reverse lookup |
 | `src/travel/routes.js` | Routes for every leg but flights: over land, or over water for ferries |
