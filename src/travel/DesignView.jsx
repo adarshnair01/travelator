@@ -281,6 +281,7 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
         extras: (
             <div className="flex flex-col gap-2">
                 <H>WHAT THE REEL SHOWS</H>
+                <Toggle on={d.motion} onClick={() => set({ motion: !d.motion })} label="Bold motion graphics" note="Speed lines, a hit on every arrival, letters that fly in. Off for a calmer reel" />
                 <Toggle on={d.intro} onClick={() => set({ intro: !d.intro })} label="Title card at the start" note="The trip name over the whole route" />
                 {story && <Toggle on={d.bars} onClick={() => set({ bars: !d.bars })} label="Stop progress" note="The bar of stops under the title" />}
                 <Toggle on={d.stats} onClick={() => set({ stats: !d.stats })} label="Distance counter" note="Kilometres travelled, counting up" />

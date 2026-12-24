@@ -7,6 +7,8 @@ import { Camera, MapPin } from 'lucide-react';
 import { FONTS } from './design';
 import { mediaFrames } from './geo';
 import { DROP_FRAMES, fontStyle } from './reelStyle';
+import { KineticText } from './motionFx';
+import { backOut } from './motionMath';
 
 // ---- One photo or clip, with its entrance ---------------------------------------
 const DROPS = [
@@ -137,18 +139,23 @@ const TAG_BOX = {
     label: { background: '#f0c34e', color: '#101828', padding: '16px 30px', transform: 'rotate(-2deg)', borderRadius: 4, boxShadow: '0 10px 24px rgba(0,0,0,0.3)' },
 };
 
-/** The place name burned into a photo. k scales it (1 = for a 1080-wide frame). */
-export function PhotoTag({ kind = 'glass', font, name, sub, k = 1, way, color }) {
+/**
+ * The place name burned into a photo. k scales it (1 = for a 1080-wide frame).
+ * local: frames since the tag appeared; with motion the tag snaps in and its letters fly in.
+ */
+export function PhotoTag({ kind = 'glass', font, name, sub, k = 1, way, color, local = 99, motion = false }) {
     const box = TAG_BOX[kind] || TAG_BOX.glass;
     const nameSize = 54 * k * (kind === 'plain' ? 1.2 : kind === 'stamp' ? 0.85 : 1);
     const scaled = Object.fromEntries(Object.entries(box).map(([key, v]) => [key, typeof v === 'number' && key !== 'opacity' ? v * k : v]));
     const Icon = way ? Camera : MapPin;
+    const pop = motion ? backOut(local / 10) : 1;
+    const turn = scaled.transform && scaled.transform !== 'none' ? scaled.transform : '';
     return (
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 18 * k, ...scaled, padding: typeof box.padding === 'string' ? box.padding.replace(/\d+/g, (n) => Math.round(n * k)) : box.padding, border: box.border ? box.border.replace(/\d+px/, (n) => `${Math.round(parseInt(n, 10) * k)}px`) : undefined }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 18 * k, ...scaled, transformOrigin: 'left bottom', transform: `${turn} translateX(${((1 - pop) * -140 * k).toFixed(1)}px) scale(${(0.7 + 0.3 * pop).toFixed(3)})`, opacity: Math.min(1, pop * 1.6), padding: typeof box.padding === 'string' ? box.padding.replace(/\d+/g, (n) => Math.round(n * k)) : box.padding, border: box.border ? box.border.replace(/\d+px/, (n) => `${Math.round(parseInt(n, 10) * k)}px`) : undefined }}>
             {kind !== 'stamp' && <Icon size={Math.round(56 * k)} color={way ? color : kind === 'label' ? '#101828' : '#f0c34e'} strokeWidth={2.4} />}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 * k }}>
-                <div style={{ ...fontStyle(font, nameSize), ...(kind === 'stamp' ? { textTransform: 'uppercase', letterSpacing: 4 * k } : {}) }}>{name}</div>
-                {sub && <div style={{ fontFamily: FONTS.clean.css, fontWeight: 600, fontSize: 26 * k, opacity: 0.9 }}>{sub}</div>}
+                <div style={{ ...fontStyle(font, nameSize), ...(kind === 'stamp' ? { textTransform: 'uppercase', letterSpacing: 4 * k } : {}) }}><KineticText text={name} local={local - 3} on={motion} /></div>
+                {sub && <div style={{ fontFamily: FONTS.clean.css, fontWeight: 600, fontSize: 26 * k, opacity: motion ? 0.9 * Math.min(1, Math.max(0, (local - 8) / 6)) : 0.9, transform: motion ? `translateX(${(Math.max(0, 1 - (local - 8) / 6) * 30).toFixed(1)}px)` : undefined }}>{sub}</div>}
             </div>
         </div>
     );

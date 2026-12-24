@@ -4,8 +4,10 @@ import { geoMercator, geoPath, geoGraticule10 } from 'd3-geo';
 import { Plane, TrainFront, Car, Motorbike, Bus, Ship, MapPin, Camera } from 'lucide-react';
 import {
     MODES, TIMING, mediaFrames, buildTimeline, cameraAt, segmentAt, legProgress, legPath,
-    toPathD, headingDeg, project, clamp01, pointBack, wayPhotoAt, wayPoint, makeView, easeInOut,
+    toPathD, headingDeg, project, clamp01, pointBack, wayPhotoAt, wayPoint, makeView, easeInOut, legZoom,
 } from './geo';
+import { ArrivalBurst, Flash, GhostTrail, KineticText, LightLeak, RollingNumber, SpeedLines, WipeBand } from './motionFx';
+import { backOut, easeOut, hitTransform } from './motionMath';
 import { normalizeDesign } from './design';
 import { MediaView, PhotoTag, FrameDecor, Sprockets } from './reelParts';
 import { storyFrame, areaFrame, fontStyle, DROP_FRAMES } from './reelStyle';
@@ -127,7 +129,7 @@ function layoutLabels(markers, stops, reached, activeStop, area) {
 // ---------------------------------------------------------------------------
 // Route layer: finished legs, the leg in progress, stop markers and the vehicle.
 
-const RouteLayer = ({ timeline, frame, cam, area }) => {
+const RouteLayer = ({ timeline, frame, cam, area, motion }) => {
     const T = useReelTheme();
     const { segments, stops } = timeline;
     const idx = segmentAt(segments, frame);
@@ -136,8 +138,16 @@ const RouteLayer = ({ timeline, frame, cam, area }) => {
 
     const legs = segments.filter((s) => s.type === 'leg');
     const drawn = [];
-    legs.forEach((leg) => {
+    // Title card with motion: the whole route sketches itself across the map, leg by leg
+    const preview = motion && current.type === 'intro' && current.titleCard;
+    const sketch = preview ? clamp01((frame - 6) / Math.max(12, current.dur * 0.55)) : 0;
+    legs.forEach((leg, n) => {
         let progress;
+        if (preview) {
+            const share = clamp01(sketch * legs.length - n);
+            if (share > 0) drawn.push({ leg, d: toPathD(legPath(cam, leg, easeInOut(share))), spots: [], sketch: true });
+            return;
+        }
         if (isOutro || frame >= leg.start + leg.dur) progress = 1;
         else if (frame < leg.start) progress = 0;
         else progress = legProgress(leg, frame);
@@ -167,8 +177,9 @@ const RouteLayer = ({ timeline, frame, cam, area }) => {
 
     return (
         <svg width={cam.w} height={cam.h} style={{ position: 'absolute', inset: 0 }}>
-            {drawn.map(({ leg, d, spots }) => {
+            {drawn.map(({ leg, d, spots, sketch: sk }) => {
                 const color = MODES[leg.mode].color;
+                if (sk) return <path key={leg.index} d={d} fill="none" stroke={color} strokeWidth={9} strokeLinecap="round" strokeLinejoin="round" strokeDasharray="18 12" />;
                 return (
                     <g key={leg.index}>
                         <path d={d} fill="none" stroke="#000" strokeOpacity={0.35} strokeWidth={14} strokeLinecap="round" strokeLinejoin="round" />
@@ -227,8 +238,11 @@ const RouteLayer = ({ timeline, frame, cam, area }) => {
                 const on = reached[i];
                 const active = activeStop === i;
                 const pulse = active ? 1 + 0.25 * Math.sin((frame - current.start) / 5) : 1;
+                // In the title card the markers pop in one after another
+                const pop = preview ? backOut((frame - 4 - i * 3) / 8) : 1;
+                if (pop <= 0) return null;
                 return (
-                    <g key={i} transform={`translate(${x} ${y})`}>
+                    <g key={i} transform={`translate(${x} ${y}) scale(${pop.toFixed(3)})`}>
                         {active && <circle r={44 * pulse} fill={C.gold} opacity={0.22} />}
                         <circle r={26} fill={on ? C.gold : T.markerOff} stroke={on ? (T.landStrokeWidth >= 3 ? '#000' : '#fff') : T.markerOffStroke} strokeWidth={4} />
                         <text y={10} textAnchor="middle" fontSize={28} fontWeight={800} fontFamily={FONT} fill={on ? '#0b1628' : T.markerOffText}>{i + 1}</text>
@@ -518,7 +532,7 @@ const Vehicle = ({ timeline, frame, cam }) => {
     if (seg.type !== 'leg') return null;
     const p = legProgress(seg, frame);
     const pts = legPath(cam, seg, Math.max(p, 0.001));
-    const appear = clamp01((frame - seg.start - 4) / 8);
+    const appear = clamp01((frame - seg.start - 1) / 4);
     if (seg.mode === 'train') return <TrainSprite pts={pts} frame={frame} appear={appear} cam={cam} />;
 
     const [x, y] = pts[pts.length - 1];
@@ -580,7 +594,7 @@ const fmtDay = (t) => {
 };
 
 // The stop's name in a card over the map (Map story, and stops without photos)
-const PlaceTitle = ({ stop, number, appear, top }) => {
+const PlaceTitle = ({ stop, number, appear, top, local = 99 }) => {
     const T = useReelTheme();
     const { d, V } = useDesign();
     const day = d.dates ? fmtDay(stop.when) : '';
@@ -591,15 +605,17 @@ const PlaceTitle = ({ stop, number, appear, top }) => {
         label: { background: '#f0c34e', color: '#101828', padding: '20px 32px', transform: 'rotate(-2deg)', boxShadow: '0 10px 24px rgba(0,0,0,0.25)' },
     }[d.tag];
     const left = wide(V) ? 64 : 60;
+    const pop = d.motion ? backOut(local / 10) : 1;
+    const enter = d.motion ? `translateX(${((1 - pop) * -160).toFixed(1)}px) scale(${(0.75 + 0.25 * pop).toFixed(3)})` : `translateY(${(1 - appear) * 30}px)`;
     return (
-        <div style={{ position: 'absolute', top: top ?? (wide(V) ? 160 : 190), left, right: left, opacity: appear, transform: `translateY(${(1 - appear) * 30}px)` }}>
+        <div style={{ position: 'absolute', top: top ?? (wide(V) ? 160 : 190), left, right: left, opacity: appear, transform: enter, transformOrigin: 'left center' }}>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14, ...card }}>
                 <MapPin size={52} color={d.tag === 'label' ? '#101828' : T.accent} strokeWidth={2.6} />
                 <div>
                     <div style={{ color: d.tag === 'label' ? 'rgba(16,24,40,0.7)' : T.muted, fontFamily: FONT, fontSize: 28, fontWeight: 700, letterSpacing: 3 }}>
                         STOP {number}{day ? ` · ${day.toUpperCase()}` : ''}
                     </div>
-                    <div style={{ ...fontStyle(d.font, 64), ...(d.tag === 'stamp' ? { textTransform: 'uppercase' } : {}) }}>{stop.name}</div>
+                    <div style={{ ...fontStyle(d.font, 64), ...(d.tag === 'stamp' ? { textTransform: 'uppercase' } : {}) }}><KineticText text={stop.name} local={local - 3} on={d.motion} /></div>
                 </div>
             </div>
         </div>
@@ -680,7 +696,7 @@ const StatsBand = ({ timeline, frame }) => {
         <div style={{ position: 'absolute', ...pos, display: 'flex', alignItems: 'center', fontFamily: FONT }}>
             <div style={{ ...panelStyle(T), borderRadius: 26, padding: '20px 30px' }}>
                 <div style={{ color: T.muted, fontSize: 26, fontWeight: 700, letterSpacing: 3 }}>TRAVELLED</div>
-                <div style={{ color: T.text, fontSize: 60, fontWeight: 800 }}>{fmtKm(km)}</div>
+                <div style={{ color: T.text, fontSize: 60, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}><RollingNumber value={km} suffix=" km" on={d.motion} /></div>
             </div>
             {Icon && (
                 <div style={{ ...panelStyle(T), borderRadius: 26, padding: '20px 30px', display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -703,8 +719,8 @@ const PhotoArea = ({ items, starts, local, dur, segStart, tag, way }) => {
     const T = useReelTheme();
     const zone = V.zone;
     const vertical = !wide(V);
-    const enter = easeInOut(clamp01((local - 4) / 16));
-    const leave = easeInOut(clamp01((local - (dur - 16)) / 16));
+    const enter = (d.motion ? easeOut : easeInOut)(clamp01((local - 2) / 10));
+    const leave = easeInOut(clamp01((local - (dur - 10)) / 10));
     const off = 1 - enter + leave;
     const fr = areaFrame(d.pframe, T.sea);
     const [px, py] = areaPad(d.pframe);
@@ -713,6 +729,21 @@ const PhotoArea = ({ items, starts, local, dur, segStart, tag, way }) => {
     starts.forEach((at, k) => { if (local >= at) current = k; });
     const shown = items.map((item, k) => ({ item, k })).filter(({ k }) => k === current || (k === current - 1 && local - starts[current] < DROP_FRAMES + 2));
     const k = Math.min(zone.w, zone.h) / 1080;
+    // With motion, the next photo whips in from the side and pushes the last one out
+    const whip = d.motion && d.entrance !== 'drop';
+    const WHIP = 9;
+    const slide = (i) => {
+        if (!whip) return undefined;
+        const since = local - starts[current];
+        if (since >= WHIP || current === 0) return undefined;
+        const t = easeOut(since / WHIP);
+        const sign = vertical ? 1 : 1;
+        if (i === current) return `translateX(${((1 - t) * 100 * sign).toFixed(2)}%) skewX(${((1 - t) * -10).toFixed(2)}deg)`;
+        return `translateX(${(-t * 60).toFixed(2)}%) scale(${(1 - 0.1 * t).toFixed(3)})`;
+    };
+    // The first photo of a stop lands with a zoom punch
+    const punch = d.motion && !way ? 1 + 0.14 * (1 - easeOut(clamp01((local - 2) / 12))) : 1;
+    const tagLocal = local - (way ? 2 : 6);
     return (
         <>
             <div style={{
@@ -721,11 +752,16 @@ const PhotoArea = ({ items, starts, local, dur, segStart, tag, way }) => {
                 boxShadow: '0 10px 40px rgba(16,24,40,0.35)',
             }}>
                 <div style={{ position: 'relative', width: box.w, height: box.h, overflow: 'hidden', ...fr.inner }}>
-                    {shown.map(({ item, k: i }) => (
-                        <MediaView key={i} item={item} local={Math.max(0, local - starts[i])} start={segStart + starts[i]} entrance={d.entrance} fit="contain" box={box} accent={T.accent} />
-                    ))}
+                    <div style={{ position: 'absolute', inset: 0, transform: punch !== 1 ? `scale(${punch.toFixed(4)})` : undefined }}>
+                        {shown.map(({ item, k: i }) => (
+                            <div key={i} style={{ position: 'absolute', inset: 0, transform: slide(i) }}>
+                                <MediaView item={item} local={Math.max(0, local - starts[i])} start={segStart + starts[i]} entrance={d.entrance} fit="contain" box={box} accent={T.accent} />
+                            </div>
+                        ))}
+                    </div>
+                    {d.motion && <LightLeak local={local - starts[current] - (current ? 0 : 4)} />}
                     <div style={{ position: 'absolute', left: 44 * k, bottom: 44 * k, right: 44 * k }}>
-                        <PhotoTag kind={d.tag} font={d.font} name={tag.name} sub={tag.sub} k={vertical ? 1 : 0.9} way={way} color={tag.color} />
+                        <PhotoTag kind={d.tag} font={d.font} name={tag.name} sub={tag.sub} k={vertical ? 1 : 0.9} way={way} color={tag.color} local={tagLocal} motion={d.motion} />
                     </div>
                     {items.length > 1 && (
                         <div style={{ position: 'absolute', right: 36, top: 36, display: 'flex', gap: 10 }}>
@@ -750,16 +786,19 @@ const LegChip = ({ timeline, frame }) => {
     const seg = timeline.segments[segmentAt(timeline.segments, frame)];
     if (seg.type !== 'leg') return null;
     const Icon = ICONS[seg.mode];
-    const appear = clamp01((frame - seg.start) / 10) * (1 - clamp01((frame - (seg.start + seg.dur - 10)) / 10));
+    const local = frame - seg.start;
+    const appear = clamp01(local / (d.motion ? 3 : 10)) * (1 - clamp01((frame - (seg.start + seg.dur - 6)) / 6));
+    const slideIn = d.motion ? backOut(local / 8) : 1;
     const km = seg.kmBefore + seg.km * legProgress(seg, frame);
+    const throb = d.motion ? 1 + 0.12 * Math.abs(Math.sin(local * 0.45)) : 1;
     return (
-        <div style={{ position: 'absolute', left: 50, top: 50, display: 'flex', alignItems: 'center', gap: 18, ...panelStyle(T), borderRadius: 26, padding: '18px 28px', opacity: appear, fontFamily: FONT }}>
-            <Icon size={46} color={MODES[seg.mode].color} strokeWidth={2.4} />
+        <div style={{ position: 'absolute', left: 50, top: 50, display: 'flex', alignItems: 'center', gap: 18, ...panelStyle(T), borderRadius: 26, padding: '18px 28px', opacity: appear, fontFamily: FONT, transform: `translateX(${((1 - slideIn) * -260).toFixed(1)}px)` }}>
+            <div style={{ transform: `scale(${throb.toFixed(3)})`, display: 'flex' }}><Icon size={46} color={MODES[seg.mode].color} strokeWidth={2.4} /></div>
             <div>
                 <div style={{ color: T.muted, fontSize: 24, fontWeight: 700, letterSpacing: 2 }}>{MODES[seg.mode].label.toUpperCase()} TO</div>
                 <div style={{ color: T.text, ...fontStyle(d.font, 44) }}>{seg.to.name}</div>
             </div>
-            {d.stats && <div style={{ marginLeft: 12, color: T.text, fontSize: 34, fontWeight: 800 }}>{fmtKm(km)}</div>}
+            {d.stats && <div style={{ marginLeft: 12, color: T.text, fontSize: 34, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}><RollingNumber value={km} suffix=" km" on={d.motion} /></div>}
         </div>
     );
 };
@@ -769,16 +808,20 @@ const Intro = ({ title, timeline, frame }) => {
     const { d } = useDesign();
     const seg = timeline.segments[0];
     if (!seg.titleCard || frame >= seg.dur + 10) return null;
-    const inT = clamp01(frame / 18);
-    const outT = clamp01((frame - (seg.dur - 12)) / 18);
+    const inT = clamp01(frame / (d.motion ? 8 : 18));
+    const outT = clamp01((frame - (seg.dur - (d.motion ? 6 : 12))) / (d.motion ? 8 : 18));
     const o = inT * (1 - outT);
+    // With motion: the title slams in, the kicker's tracking tightens, the totals count up
+    const slam = d.motion ? backOut(frame / 12, 2.4) : 1;
+    const count = d.motion ? easeOut((frame - 10) / 26) : 1;
+    const track = d.motion ? 8 + 30 * (1 - easeOut(frame / 16)) : 8;
     return (
         <AbsoluteFill style={{ background: T.veil, opacity: o, justifyContent: 'center', alignItems: 'center', fontFamily: FONT }}>
-            <div style={{ transform: `translateY(${(1 - inT) * 40}px)`, textAlign: 'center', padding: '0 70px' }}>
-                <div style={{ color: T.accent, fontSize: 34, fontWeight: 800, letterSpacing: 8 }}>MY TRIP</div>
-                <div style={{ color: T.text, ...fontStyle(d.font, 108), marginTop: 18 }}>{title}</div>
-                <div style={{ color: T.muted, fontSize: 40, fontWeight: 600, marginTop: 26 }}>
-                    {timeline.totals.places} places · {fmtKm(timeline.totals.km)}
+            <div style={{ transform: d.motion ? `scale(${(1.5 - 0.5 * slam).toFixed(3)}) translateY(${(outT * -60).toFixed(1)}px)` : `translateY(${(1 - inT) * 40}px)`, textAlign: 'center', padding: '0 70px' }}>
+                <div style={{ color: T.accent, fontSize: 34, fontWeight: 800, letterSpacing: track }}>MY TRIP</div>
+                <div style={{ color: T.text, ...fontStyle(d.font, 108), marginTop: 18 }}><KineticText text={title} local={frame - 2} on={d.motion} stagger={0.8} /></div>
+                <div style={{ color: T.muted, fontSize: 40, fontWeight: 600, marginTop: 26, fontVariantNumeric: 'tabular-nums' }}>
+                    {Math.round(timeline.totals.places * count)} places · {fmtKm(timeline.totals.km * count)}
                 </div>
             </div>
         </AbsoluteFill>
@@ -805,11 +848,11 @@ const Outro = ({ title, timeline, frame }) => {
             <div style={{ color: T.text, ...fontStyle(d.font, 66), marginTop: 8 }}>{title}</div>
             <div style={{ display: 'flex', gap: 60, marginTop: 30 }}>
                 <div>
-                    <div style={{ color: T.text, fontSize: 64, fontWeight: 800 }}>{timeline.totals.places}</div>
+                    <div style={{ color: T.text, fontSize: 64, fontWeight: 800 }}>{d.motion ? Math.round(timeline.totals.places * easeOut((local - 18) / 24)) : timeline.totals.places}</div>
                     <div style={{ color: T.muted, fontSize: 28, fontWeight: 600 }}>places</div>
                 </div>
                 <div>
-                    <div style={{ color: T.text, fontSize: 64, fontWeight: 800 }}>{fmtKm(timeline.totals.km)}</div>
+                    <div style={{ color: T.text, fontSize: 64, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{fmtKm(timeline.totals.km * (d.motion ? easeOut((local - 18) / 30) : 1))}</div>
                     <div style={{ color: T.muted, fontSize: 28, fontWeight: 600 }}>travelled</div>
                 </div>
             </div>
@@ -830,8 +873,10 @@ const Outro = ({ title, timeline, frame }) => {
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 22, width: wide(V) ? 760 : 960 }}>
             {shots.map((src, i) => {
                 const pop = spring({ frame: local - 4 - i * 5, fps, config: { damping: 12 } });
+                // With motion the shots fly in on an arc from below, spinning into place
+                const fly = d.motion ? `translate(${((1 - clamp01(pop)) * (i % 2 ? 260 : -260)).toFixed(1)}px, ${((1 - clamp01(pop)) * 700).toFixed(1)}px) rotate(${((1 - clamp01(pop)) * (i % 2 ? 40 : -40)).toFixed(1)}deg) ` : '';
                 return (
-                    <div key={i} style={{ padding: 10, paddingBottom: 14, background: '#fbf4e4', borderRadius: 10, boxShadow: '0 14px 30px rgba(0,0,0,0.35)', transform: `scale(${clamp01(pop)}) rotate(${(i % 2 ? 1 : -1) * 3}deg)` }}>
+                    <div key={i} style={{ padding: 10, paddingBottom: 14, background: '#fbf4e4', borderRadius: 10, boxShadow: '0 14px 30px rgba(0,0,0,0.35)', transform: `${fly}scale(${clamp01(pop)}) rotate(${(i % 2 ? 1 : -1) * 3}deg)` }}>
                         <Img src={src} style={{ display: 'block', width: wide(V) ? 220 : 270, height: wide(V) ? 170 : 210, objectFit: 'cover', borderRadius: 4 }} />
                     </div>
                 );
@@ -867,8 +912,11 @@ export const TravelReel = ({ title = 'My trip', stops = [], design, sound = null
     const V = useMemo(() => makeView(d.size, d.layout), [d.size, d.layout]);
     const frame = useCurrentFrame();
     const timeline = useMemo(() => buildTimeline(stops, { view: V, intro: d.intro }), [stops, V, d.intro]);
-    const cam = cameraAt(timeline.segments, frame);
     const seg = timeline.segments[segmentAt(timeline.segments, frame)];
+    const baseCam = cameraAt(timeline.segments, frame);
+    // Bold motion: the camera pulls back mid-leg and punches in on arrival
+    const zoom = d.motion ? legZoom(seg, frame) : 1;
+    const cam = zoom === 1 ? baseCam : { ...baseCam, scale: baseCam.scale * zoom };
     const photoLayout = d.layout === 'photo';
     const ctx = useMemo(() => ({ d, V }), [d, V]);
 
@@ -878,7 +926,7 @@ export const TravelReel = ({ title = 'My trip', stops = [], design, sound = null
     if (seg.type === 'stop') {
         const stop = timeline.stops[seg.index];
         const local = frame - seg.start;
-        const appear = clamp01(local / 12) * (1 - clamp01((local - (seg.dur - 10)) / 10));
+        const appear = clamp01(local / (d.motion ? 4 : 12)) * (1 - clamp01((local - (seg.dur - 8)) / 8));
         // Each photo or clip starts after the ones before it; show the current one over the previous
         const starts = [];
         seg.photos.reduce((at, p) => { starts.push(at); return at + mediaFrames(p); }, TIMING.stopBase * 0.4);
@@ -897,7 +945,7 @@ export const TravelReel = ({ title = 'My trip', stops = [], design, sound = null
             starts.forEach((at, k) => { if (local >= at) photoIndex = k; });
             stopOverlay = (
                 <>
-                    <PlaceTitle stop={stop} number={seg.index + 1} appear={appear} top={photoLayout ? 70 : undefined} />
+                    <PlaceTitle stop={stop} number={seg.index + 1} appear={appear} top={photoLayout ? 70 : undefined} local={local} />
                     {seg.photos.map((item, k) => {
                         if (k > photoIndex || k < photoIndex - 1) return null;
                         return <PhotoCard key={k} item={item} local={local - starts[k]} start={seg.start + starts[k]} index={k} total={seg.photos.length} place={stop.name} />;
@@ -931,14 +979,21 @@ export const TravelReel = ({ title = 'My trip', stops = [], design, sound = null
         <ReelTheme.Provider value={T}>
         <ReelDesign.Provider value={ctx}>
         <AbsoluteFill style={{ background: T.sea, overflow: 'hidden' }}>
-            <MapLayer cam={cam} />
-            <RouteLayer timeline={timeline} frame={frame} cam={cam} area={area} />
-            <Vehicle timeline={timeline} frame={frame} cam={cam} />
+            <AbsoluteFill style={{ transform: hitTransform(timeline.segments, frame, d.motion) }}>
+                <MapLayer cam={cam} />
+                {d.motion && <SpeedLines timeline={timeline} frame={frame} cam={cam} color={T.text} />}
+                <RouteLayer timeline={timeline} frame={frame} cam={cam} area={area} motion={d.motion} />
+                {d.motion && <GhostTrail timeline={timeline} frame={frame} cam={cam} />}
+                <Vehicle timeline={timeline} frame={frame} cam={cam} />
+                {d.motion && <ArrivalBurst timeline={timeline} frame={frame} cam={cam} color={T.accent} />}
+            </AbsoluteFill>
+            {d.motion && <Flash segments={timeline.segments} frame={frame} />}
             {!photoLayout && <TopBand title={title} timeline={timeline} frame={frame} />}
             {photoLayout && <LegChip timeline={timeline} frame={frame} />}
             {stopOverlay}
             {wayOverlay}
             {!photoLayout && <StatsBand timeline={timeline} frame={frame} />}
+            {d.motion && <WipeBand timeline={timeline} frame={frame} color={T.accent} w={V.w} h={V.h} />}
             <Intro title={title} timeline={timeline} frame={frame} />
             <Outro title={title} timeline={timeline} frame={frame} />
             {sound && <ReelSound sound={sound} durationInFrames={timeline.durationInFrames} />}
