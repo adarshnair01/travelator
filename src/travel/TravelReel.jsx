@@ -12,6 +12,7 @@ import { normalizeDesign } from './design';
 import { MediaView, PhotoTag, FrameDecor, Sprockets } from './reelParts';
 import { storyFrame, areaFrame, fontStyle, DROP_FRAMES } from './reelStyle';
 import { ReelSound } from './reelAudio';
+import { ReelLyrics } from './reelLyrics';
 import { getWorld } from './world';
 import { ReelTheme, useReelTheme, themeFor } from './themes';
 
@@ -904,7 +905,7 @@ const Outro = ({ title, timeline, frame }) => {
 
 /**
  * The reel. stops: [{ name, lat, lng, mode, route, photos, wayPhotos, when }].
- * design: see design.js (size, layout, entrance, font, frames, ...). sound: see reelAudio.jsx.
+ * design: see design.js (size, layout, entrance, font, frames, ...). sound: see reelAudio.jsx; sound.lyrics: see reelLyrics.jsx.
  */
 export const TravelReel = ({ title = 'My trip', stops = [], design, sound = null }) => {
     const d = useMemo(() => normalizeDesign(design), [design]);
@@ -994,6 +995,7 @@ export const TravelReel = ({ title = 'My trip', stops = [], design, sound = null
             {wayOverlay}
             {!photoLayout && <StatsBand timeline={timeline} frame={frame} />}
             {d.motion && <WipeBand timeline={timeline} frame={frame} color={T.accent} w={V.w} h={V.h} />}
+            {sound?.lyrics && <ReelLyrics lyrics={sound.lyrics} frame={frame} seg={seg} d={d} V={V} />}
             <Intro title={title} timeline={timeline} frame={frame} />
             <Outro title={title} timeline={timeline} frame={frame} />
             {sound && <ReelSound sound={sound} durationInFrames={timeline.durationInFrames} />}

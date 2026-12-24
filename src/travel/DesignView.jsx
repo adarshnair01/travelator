@@ -14,6 +14,8 @@ import { MAX_SONG_MB, bestStart, decodeAudio, fmtTime, reelSound } from './sound
 import Logo from './ui/Logo';
 import Stepper from './ui/Stepper';
 import SongPart from './ui/SongPart';
+import { H, Toggle } from './ui/Controls';
+import LyricsPanel from './ui/LyricsPanel';
 
 const TABS = [
     { key: 'styles', label: 'Styles', icon: Star },
@@ -26,26 +28,11 @@ const TABS = [
 ];
 
 const ring = (on) => (on ? 'border-2 border-sea shadow-[0_0_0_4px_#e6f4f8]' : 'border border-line hover:border-line-2');
-const H = ({ children, note }) => (
-    <p className="m-0 flex items-baseline justify-between gap-2 text-xs font-bold tracking-[0.08em] text-muted">
-        {children}{note && <span className="text-xs font-medium tracking-normal">{note}</span>}
-    </p>
-);
-
 // A small sample photo from the trip
 const Thumb = ({ src, className = '' }) => (
     <span className={`relative block overflow-hidden bg-[linear-gradient(135deg,#7fb3c8,#e9d8a6)] ${className}`}>
         {src && <img src={src} alt="" className="h-full w-full object-cover" />}
     </span>
-);
-
-const Toggle = ({ on, onClick, label, note }) => (
-    <button type="button" role="switch" aria-checked={on} onClick={onClick} className="flex w-full items-center gap-3 rounded-xl border border-line bg-white px-3 py-2.5 text-left">
-        <span className="flex flex-1 flex-col"><span className="text-sm font-bold">{label}</span>{note && <span className="text-xs text-muted">{note}</span>}</span>
-        <span className={`relative h-[22px] w-10 shrink-0 rounded-full transition-colors ${on ? 'bg-sea' : 'bg-line-2'}`}>
-            <span className={`absolute left-0.5 top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow transition-transform ${on ? 'translate-x-[18px]' : ''}`} />
-        </span>
-    </button>
 );
 
 const Slider = ({ label, value, onChange, text, note }) => (
@@ -129,7 +116,7 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
             const { dur, peaks } = await decodeAudio(file);
             if (sound.music) URL.revokeObjectURL(sound.music.url);
             const music = { url: URL.createObjectURL(file), name: file.name, dur, peaks };
-            setSound({ ...sound, music, start: bestStart(peaks, dur, Math.min(dur, reelSec)) });
+            setSound({ ...sound, music, start: bestStart(peaks, dur, Math.min(dur, reelSec)), lyrics: { ...sound.lyrics, from: 0, to: 0, lines: [] } });
         } catch {
             setError('That file could not be read as audio. Try an MP3, M4A or WAV.');
         } finally {
@@ -138,7 +125,7 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
     };
     const removeMusic = () => {
         URL.revokeObjectURL(sound.music.url);
-        setSound({ ...sound, music: null, start: 0 });
+        setSound({ ...sound, music: null, start: 0, lyrics: { ...sound.lyrics, from: 0, to: 0, lines: [] } });
     };
 
     // ---- Layout of the preview ----
@@ -318,6 +305,7 @@ export default function DesignView({ trip, design, setDesign, sound, setSound, o
                         <Slider label="Music volume" value={sound.mvol} onChange={(v) => setS({ mvol: v })} />
                         <Toggle on={sound.fadeIn} onClick={() => setS({ fadeIn: !sound.fadeIn })} label="Fade in" note="Over the first 2 seconds" />
                         <Toggle on={sound.fadeOut} onClick={() => setS({ fadeOut: !sound.fadeOut })} label="Fade out" note="Over the last 2 seconds" />
+                        <LyricsPanel sound={sound} setSound={setSound} reelSec={reelSec} />
                     </>
                 )}
             </div>

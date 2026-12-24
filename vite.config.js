@@ -10,6 +10,8 @@ const clean = (name) => (name || 'chunk').replace(/^_+/, '') || 'chunk'
 export default defineConfig({
   base: '/travelator/',
   plugins: [react()],
+  // The lyrics speech worker imports modules
+  worker: { format: 'es' },
   build: {
     rollupOptions: {
       output: {
