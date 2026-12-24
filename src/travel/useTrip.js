@@ -16,11 +16,11 @@ function loadDraft() {
     try {
         const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
         if (d && Array.isArray(d.stops)) {
-            // Routes that were only drawn as a curve (no route service answered) are traced again
+            // Stand-in routes (a route service didn't answer) are traced again
             const kept = { routes: {}, source: {} };
             const src = d.routeSource && typeof d.routeSource === 'object' ? d.routeSource : {};
             Object.entries(d.routes && typeof d.routes === 'object' ? d.routes : {}).forEach(([k, pts]) => {
-                if (src[k] === 'drawn') return;
+                if (src[k] === 'retry') return;
                 kept.routes[k] = pts;
                 if (src[k]) kept.source[k] = src[k];
             });
@@ -62,7 +62,7 @@ export default function useTrip() {
     const [title, setTitle] = useState(initial.title);
     const [stops, setStops] = useState(initial.stops);
     const [routes, setRoutes] = useState(initial.routes);
-    const [routeSource, setRouteSource] = useState(initial.routeSource); // key -> 'road' | 'rail' | 'road-corridor' | 'sea' | 'drawn'
+    const [routeSource, setRouteSource] = useState(initial.routeSource); // key -> getRoute's source, or 'retry' for a stand-in
     const [fromPhotos, setFromPhotos] = useState(initial.fromPhotos);
     const [unplaced, setUnplaced] = useState([]);
     const [message, setMessage] = useState('');
@@ -95,7 +95,7 @@ export default function useTrip() {
     const missingSig = missing.join('|');
     const store = (k, r) => {
         setRoutes((prev) => ({ ...prev, [k]: r.pts }));
-        setRouteSource((prev) => ({ ...prev, [k]: r.source }));
+        setRouteSource((prev) => ({ ...prev, [k]: r.retry ? 'retry' : r.source }));
     };
     useEffect(() => {
         keys.forEach((k, i) => {
@@ -107,15 +107,15 @@ export default function useTrip() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [missingSig]);
 
-    // Legs only drawn as a curve, and train legs that follow the road for want of a rail route
-    const drawnLegs = keys.filter((k) => k && routes[k] && routeSource[k] === 'drawn');
+    // Legs waiting for a route service, and train legs that follow the road for want of a rail line
+    const drawnLegs = keys.filter((k) => k && routes[k] && routeSource[k] === 'retry');
     const roadTrains = keys.filter((k) => k && routes[k] && routeSource[k] === 'road-corridor');
     const [retrying, setRetrying] = useState(false);
-    /** Ask the route services again for the legs that were only drawn. */
+    /** Ask the route services again for the legs that have a stand-in route. */
     const retryRoutes = async () => {
         setRetrying(true);
         try {
-            await Promise.all(keys.map((k, i) => (k && routeSource[k] === 'drawn'
+            await Promise.all(keys.map((k, i) => (k && routeSource[k] === 'retry'
                 ? getRoute(stops[i - 1], stops[i], stops[i].mode).then((r) => { if (r) store(k, r); }).catch(() => {})
                 : null)));
         } finally {

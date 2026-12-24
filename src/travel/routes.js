@@ -271,19 +271,20 @@ function capPoints(pts, startTol) {
 
 // ---- Routing services -------------------------------------------------------------
 
-// One request at a time, a little apart: the free servers ask for at most one a second
-let line = Promise.resolve();
-function queued(job) {
-    const run = line.then(async () => {
+// One request at a time to each service, a little apart: the free servers ask for at most one a second
+const lines = new Map();
+function queued(host, job) {
+    const run = (lines.get(host) || Promise.resolve()).then(async () => {
         try {
             return await job();
         } finally {
             await new Promise((r) => setTimeout(r, 1100));
         }
     });
-    line = run.catch(() => {});
+    lines.set(host, run.catch(() => {}));
     return run;
 }
+const hostOf = (url) => new URL(url).host;
 
 class NoRoute extends Error {} // the service answered: there is no such route (don't ask another)
 
@@ -291,7 +292,7 @@ async function getJson(url, signal, ms = TIMEOUT_MS, init) {
     const timeout = AbortSignal.timeout(ms);
     const res = await fetch(url, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     if (res.status === 400 || res.status === 404) throw new NoRoute(await res.text().catch(() => 'No route'));
-    if (!res.ok) throw new Error(`Routing failed (${res.status})`);
+    if (!res.ok) throw new Error(`Routing failed (${res.status}): ${(await res.text().catch(() => '')).slice(0, 120)}`);
     return res.json();
 }
 
@@ -303,7 +304,7 @@ async function roadRoute(from, to, signal) {
             if (signal?.aborted) throw signal.reason;
             try {
                 const url = `${base}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
-                const data = await queued(() => getJson(url, signal));
+                const data = await queued(hostOf(base), () => getJson(url, signal));
                 const route = data.routes?.[0];
                 if (data.code !== 'Ok' || !route) throw new NoRoute('No road between these places');
                 // Snapped far from either place (an island, open sea) or a wild detour: not a real road trip
@@ -338,31 +339,40 @@ export function pickStation(elements, at) {
 }
 
 async function nearestStation(at, signal) {
-    const query = `[out:json][timeout:20];nwr(around:25000,${at.lat},${at.lng})[railway~"^(station|halt)$"][name];out tags center 120;`;
-    const data = await queued(() => getJson(OVERPASS, signal, 25000, { method: 'POST', body: new URLSearchParams({ data: query }) }));
+    // `out center`: nodes come with their position, ways and relations with their middle
+    const query = `[out:json][timeout:15];nwr(around:15000,${at.lat},${at.lng})[railway~"^(station|halt)$"][name];out center 120;`;
+    const data = await queued(hostOf(OVERPASS), () => getJson(OVERPASS, signal, 15000, { method: 'POST', body: new URLSearchParams({ data: query }) }));
     return pickStation(data.elements || [], at);
 }
 
 /** Railway route between two stops: [lng, lat] points, or a thrown error when there is none. */
 async function railRoute(from, to, signal) {
     // Stations near each stop; if Overpass is down, try the stops themselves (fine when they sit on a line)
+    let lookupFailed = false;
     const [a, b] = await Promise.all([from, to].map((p) => nearestStation(p, signal).catch((e) => {
         if (signal?.aborted) throw e;
+        lookupFailed = true;
         return null;
     })));
     const s = a || from, e = b || to;
     if (a && b && distanceKm(a, b) < 2) throw new NoRoute('Same station');
     const url = `${BROUTER}?lonlats=${s.lng},${s.lat}|${e.lng},${e.lat}&profile=rail&alternativeidx=0&format=geojson`;
     // The public server turns requests away when busy ("retry later"), and always for very long
-    // legs: try a short leg up to three times, a long one once
-    const tries = distanceKm(s, e) > 900 ? 1 : 3;
+    // legs: try a short leg twice, a long one once
+    const tries = distanceKm(s, e) > 900 ? 1 : 2;
     let data;
     for (let n = 1; !data; n += 1) {
         try {
-            data = await queued(() => getJson(url, signal, 30000));
+            data = await queued(hostOf(BROUTER), () => getJson(url, signal, 20000));
         } catch (err) {
-            if (err instanceof NoRoute || signal?.aborted || n >= tries) throw err;
-            await new Promise((r) => setTimeout(r, 4000 * n));
+            // BRouter reports overload and its own time limit as plain errors: those are not "no railway"
+            const busy = !signal?.aborted && /retry|watchdog|killed|busy|timeout|timed out|overload/i.test(err?.message || "");
+            // A very long leg is turned away every time: that's final, the train follows the road
+            const failure = busy && tries > 1 ? new Error(`Rail routing busy: ${err.message.slice(0, 80)}`) : busy ? new NoRoute('Too long for the rail router') : err;
+            // Without the station lookup, "no track here" may just mean the stop is off the line: try again later
+            if (lookupFailed && failure instanceof NoRoute) throw new Error('Station lookup failed');
+            if ((failure instanceof NoRoute) || signal?.aborted || n >= tries) throw failure;
+            await new Promise((r) => setTimeout(r, 4000));
         }
     }
     const f = data.features?.[0];
@@ -371,7 +381,8 @@ async function railRoute(from, to, signal) {
     const km = Number(f.properties?.['track-length']) / 1000;
     const straight = distanceKm(s, e);
     if (km > Math.max(straight * 3, straight + 150)) throw new NoRoute('Railway detour too long');
-    return pts;
+    // From the stop to its station, along the line, then from the station to the next stop
+    return [[from.lng, from.lat], ...pts, [to.lng, to.lat]];
 }
 
 const cache = new Map();
@@ -380,33 +391,45 @@ const cache = new Map();
 const ROAD_MODES = new Set(['car', 'bike', 'bus', 'train']);
 export const ROUTED_MODES = new Set([...ROAD_MODES, 'ferry']);
 
+const LEG_DEADLINE_MS = 60000;
+
 /**
  * Land-following (or, for ferries, sea-following) route from `from` to `to`, or null for flights:
- * { pts: [lng, lat][], source: 'road' | 'rail' | 'road-corridor' | 'sea' | 'drawn' }.
- * 'drawn' means no service gave a route; it is not cached, so asking again tries again.
+ * { pts: [lng, lat][], source, retry }.
+ * source: 'road' | 'rail' | 'road-corridor' (a train with no rail line) | 'sea' | 'curve' (no road
+ * exists, e.g. to an island) | 'drawn'. retry: true when a service didn't answer, so the shape is a
+ * stand-in: it is not cached, and the editor neither saves it nor calls it final.
+ * Each leg gets at most a minute of asking services; then the stand-in is used.
  */
 export function getRoute(from, to, mode, signal) {
     if (!ROUTED_MODES.has(mode)) return Promise.resolve(null);
     const key = routeKey(from, to, mode);
     if (!cache.has(key)) {
         const job = (async () => {
+            const deadline = AbortSignal.timeout(LEG_DEADLINE_MS);
+            const ask = signal ? AbortSignal.any([signal, deadline]) : deadline;
             const spanDeg = Math.hypot(to.lng - from.lng, to.lat - from.lat);
             let pts, source;
+            let retry = false;
+            const failed = (e) => {
+                if (signal?.aborted) throw e;
+                if (!(e instanceof NoRoute)) retry = true; // down, busy or out of time: ask again later
+            };
             if (mode === 'ferry') {
                 pts = await seaSafeShape(from, to);
                 source = 'sea';
             } else {
                 if (mode === 'train') {
                     try {
-                        pts = capPoints(await railRoute(from, to, signal), spanDeg * 0.0012);
+                        pts = capPoints(await railRoute(from, to, ask), spanDeg * 0.0012);
                         source = 'rail';
                     } catch (e) {
-                        if (signal?.aborted) throw e;
+                        failed(e);
                     }
                 }
                 if (!pts) {
                     try {
-                        const road = await roadRoute(from, to, signal);
+                        const road = await roadRoute(from, to, ask);
                         if (mode !== 'train') {
                             pts = capPoints(road, spanDeg * 0.0015);
                             source = 'road';
@@ -420,17 +443,17 @@ export function getRoute(from, to, mode, signal) {
                             source = 'road-corridor';
                         }
                     } catch (e) {
-                        if (signal?.aborted) throw e;
+                        failed(e);
                         pts = await landSafeShape(from, to, mode);
-                        source = 'drawn';
+                        source = retry ? 'drawn' : 'curve';
                     }
                 }
             }
             // Always start and end exactly on the stops
-            return { pts: [[from.lng, from.lat], ...pts.slice(1, -1), [to.lng, to.lat]], source };
+            return { pts: [[from.lng, from.lat], ...pts.slice(1, -1), [to.lng, to.lat]], source, retry };
         })();
         cache.set(key, job);
-        job.then((r) => { if (r?.source === 'drawn') cache.delete(key); }, () => cache.delete(key));
+        job.then((r) => { if (r?.retry) cache.delete(key); }, () => cache.delete(key));
     }
     return cache.get(key);
 }

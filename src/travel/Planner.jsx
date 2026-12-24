@@ -582,7 +582,7 @@ export default function Planner({ trip, onReel, onHome, onPhotos }) {
                             )}
                             {trip.drawnLegs.length > 0 && (
                                 <p className="m-0 rounded-xl bg-[#fffaeb] px-3 py-2 text-xs text-[#93370d]">
-                                    {trip.drawnLegs.length === 1 ? '1 leg is' : `${trip.drawnLegs.length} legs are`} drawn as a curve: the route service didn&apos;t answer.{' '}
+                                    {trip.drawnLegs.length === 1 ? '1 leg' : `${trip.drawnLegs.length} legs`} couldn&apos;t be traced yet: a route service didn&apos;t answer, so {trip.drawnLegs.length === 1 ? 'it is' : 'they are'} drawn roughly for now.{' '}
                                     <button type="button" onClick={trip.retryRoutes} disabled={trip.retrying} className="font-bold text-sea underline disabled:opacity-60">
                                         {trip.retrying ? 'Trying…' : 'Try again'}
                                     </button>
