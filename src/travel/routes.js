@@ -1,9 +1,13 @@
 // Route shapes for every leg but flights, as [lng, lat] points that stay on land (or, for ferries, on water).
 //
-// Car, bike and bus legs follow real roads from the public OSRM demo server (OpenStreetMap data).
-// Train legs use the same corridor, smoothed into long sweeps, since there is no free
-// rail router. If routing fails (no road between the places, or the service is down)
-// we fall back to a drawn curve, choosing the shape that keeps the most of it on land.
+// Car, bike (motorbike) and bus legs follow the fastest road route, from the public OSRM demo
+// server and, when that is busy, from the FOSSGIS OSRM server (both OpenStreetMap data).
+// Train legs follow the railway: each stop is joined to its nearest station (Overpass), and
+// BRouter's rail profile finds the line between them. When there is no rail route (or the
+// service is down) a train follows the road corridor, smoothed into long sweeps.
+// If no route can be found (no road between the places, or every service is down) we fall
+// back to a drawn curve, choosing the shape that keeps the most of it on land; such a route
+// is marked 'drawn' so the editor tries again later instead of keeping it.
 // Ferry legs are the opposite: a gentle curve that stays on water, or a path found
 // over the sea on the world map when the coast is in the way.
 // Flights keep their arc in the reel and have no stored route.
@@ -11,12 +15,18 @@ import { geoBounds, geoContains, geoMercator, geoPath } from 'd3-geo';
 import { curvePoints, distanceKm, legSeed, mercX, mercY } from './geo';
 import { loadWorld } from './world';
 
-const OSRM = 'https://router.project-osrm.org/route/v1/driving';
-const TIMEOUT_MS = 10000;
+const ROAD_ROUTERS = [
+    'https://router.project-osrm.org/route/v1/driving',
+    'https://routing.openstreetmap.de/routed-car/route/v1/driving',
+];
+const BROUTER = 'https://brouter.de/brouter';
+const OVERPASS = 'https://overpass-api.de/api/interpreter';
+const TIMEOUT_MS = 20000;
 const MAX_POINTS = 400;
 
+// v2: routes found before real rail routes and the second road router are traced again once
 export const routeKey = (from, to, mode) =>
-    `${mode}:${from.lat.toFixed(5)},${from.lng.toFixed(5)}>${to.lat.toFixed(5)},${to.lng.toFixed(5)}`;
+    `v2:${mode}:${from.lat.toFixed(5)},${from.lng.toFixed(5)}>${to.lat.toFixed(5)},${to.lng.toFixed(5)}`;
 
 // ---- Land test ------------------------------------------------------------------
 
@@ -259,26 +269,109 @@ function capPoints(pts, startTol) {
     return out;
 }
 
-// ---- Road routing ---------------------------------------------------------------
+// ---- Routing services -------------------------------------------------------------
 
-let lastCall = 0;
-async function roadRoute(from, to, signal) {
-    // The demo server asks for at most one request a second
-    const wait = Math.max(0, lastCall + 1100 - Date.now());
-    if (wait) await new Promise((r) => setTimeout(r, wait));
-    lastCall = Date.now();
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
-    const url = `${OSRM}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
-    const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+// One request at a time, a little apart: the free servers ask for at most one a second
+let line = Promise.resolve();
+function queued(job) {
+    const run = line.then(async () => {
+        try {
+            return await job();
+        } finally {
+            await new Promise((r) => setTimeout(r, 1100));
+        }
+    });
+    line = run.catch(() => {});
+    return run;
+}
+
+class NoRoute extends Error {} // the service answered: there is no such route (don't ask another)
+
+async function getJson(url, signal, ms = TIMEOUT_MS, init) {
+    const timeout = AbortSignal.timeout(ms);
+    const res = await fetch(url, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    if (res.status === 400 || res.status === 404) throw new NoRoute(await res.text().catch(() => 'No route'));
     if (!res.ok) throw new Error(`Routing failed (${res.status})`);
-    const data = await res.json();
-    const route = data.routes?.[0];
-    if (data.code !== 'Ok' || !route) throw new Error('No road between these places');
-    // Snapped far from either place (an island, open sea) or a wild detour: not a real road trip
-    const straight = distanceKm(from, to);
-    if ((data.waypoints || []).some((w) => w.distance > 30000)) throw new Error('No road nearby');
-    if (route.distance / 1000 > Math.max(straight * 4, straight + 150)) throw new Error('Road detour too long');
-    return route.geometry.coordinates;
+    return res.json();
+}
+
+/** Fastest road route: [lng, lat] points. Tries the next server when one is busy or down. */
+async function roadRoute(from, to, signal) {
+    let lastError = null;
+    for (const [n, base] of ROAD_ROUTERS.entries()) {
+        for (let attempt = 0; attempt < (n ? 2 : 1); attempt += 1) {
+            if (signal?.aborted) throw signal.reason;
+            try {
+                const url = `${base}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
+                const data = await queued(() => getJson(url, signal));
+                const route = data.routes?.[0];
+                if (data.code !== 'Ok' || !route) throw new NoRoute('No road between these places');
+                // Snapped far from either place (an island, open sea) or a wild detour: not a real road trip
+                const straight = distanceKm(from, to);
+                if ((data.waypoints || []).some((w) => w.distance > 30000)) throw new NoRoute('No road nearby');
+                if (route.distance / 1000 > Math.max(straight * 4, straight + 150)) throw new NoRoute('Road detour too long');
+                return route.geometry.coordinates;
+            } catch (e) {
+                if (e instanceof NoRoute || signal?.aborted) throw e;
+                lastError = e;
+                if (attempt === 0 && n) await new Promise((r) => setTimeout(r, 2500));
+            }
+        }
+    }
+    throw lastError || new Error('Routing failed');
+}
+
+/** The railway station to start or end a train leg at: the closest named one, big stations preferred. */
+export function pickStation(elements, at) {
+    let best = null;
+    for (const el of elements) {
+        const t = el.tags || {};
+        const p = el.center || (el.lat != null ? { lat: el.lat, lon: el.lon } : null);
+        if (!p || !t.name) continue;
+        if (t.station === 'subway' || t.station === 'light_rail' || t.station === 'monorail' || (t.railway === 'halt' && !t.wikidata)) continue;
+        const d = distanceKm(at, { lat: p.lat, lng: p.lon });
+        // A big station a few km further away beats a tiny halt next door
+        const score = d - (t.wikidata ? 4 : 0) - (t.public_transport === 'station' ? 1 : 0) - (t.usage === 'main' ? 2 : 0);
+        if (!best || score < best.score) best = { lat: p.lat, lng: p.lon, name: t['name:en'] || t.name, score, d };
+    }
+    return best;
+}
+
+async function nearestStation(at, signal) {
+    const query = `[out:json][timeout:20];nwr(around:25000,${at.lat},${at.lng})[railway~"^(station|halt)$"][name];out tags center 120;`;
+    const data = await queued(() => getJson(OVERPASS, signal, 25000, { method: 'POST', body: new URLSearchParams({ data: query }) }));
+    return pickStation(data.elements || [], at);
+}
+
+/** Railway route between two stops: [lng, lat] points, or a thrown error when there is none. */
+async function railRoute(from, to, signal) {
+    // Stations near each stop; if Overpass is down, try the stops themselves (fine when they sit on a line)
+    const [a, b] = await Promise.all([from, to].map((p) => nearestStation(p, signal).catch((e) => {
+        if (signal?.aborted) throw e;
+        return null;
+    })));
+    const s = a || from, e = b || to;
+    if (a && b && distanceKm(a, b) < 2) throw new NoRoute('Same station');
+    const url = `${BROUTER}?lonlats=${s.lng},${s.lat}|${e.lng},${e.lat}&profile=rail&alternativeidx=0&format=geojson`;
+    // The public server turns requests away when busy ("retry later"), and always for very long
+    // legs: try a short leg up to three times, a long one once
+    const tries = distanceKm(s, e) > 900 ? 1 : 3;
+    let data;
+    for (let n = 1; !data; n += 1) {
+        try {
+            data = await queued(() => getJson(url, signal, 30000));
+        } catch (err) {
+            if (err instanceof NoRoute || signal?.aborted || n >= tries) throw err;
+            await new Promise((r) => setTimeout(r, 4000 * n));
+        }
+    }
+    const f = data.features?.[0];
+    const pts = f?.geometry?.coordinates?.map(([lng, lat]) => [lng, lat]);
+    if (!pts || pts.length < 2) throw new NoRoute('No railway between these places');
+    const km = Number(f.properties?.['track-length']) / 1000;
+    const straight = distanceKm(s, e);
+    if (km > Math.max(straight * 3, straight + 150)) throw new NoRoute('Railway detour too long');
+    return pts;
 }
 
 const cache = new Map();
@@ -287,36 +380,57 @@ const cache = new Map();
 const ROAD_MODES = new Set(['car', 'bike', 'bus', 'train']);
 export const ROUTED_MODES = new Set([...ROAD_MODES, 'ferry']);
 
-/** Land-following (or, for ferries, sea-following) [lng, lat] points from `from` to `to`, or null for flights. */
+/**
+ * Land-following (or, for ferries, sea-following) route from `from` to `to`, or null for flights:
+ * { pts: [lng, lat][], source: 'road' | 'rail' | 'road-corridor' | 'sea' | 'drawn' }.
+ * 'drawn' means no service gave a route; it is not cached, so asking again tries again.
+ */
 export function getRoute(from, to, mode, signal) {
     if (!ROUTED_MODES.has(mode)) return Promise.resolve(null);
     const key = routeKey(from, to, mode);
     if (!cache.has(key)) {
         const job = (async () => {
             const spanDeg = Math.hypot(to.lng - from.lng, to.lat - from.lat);
-            let pts;
-            if (mode === 'ferry') pts = await seaSafeShape(from, to);
-            else try {
-                const road = await roadRoute(from, to, signal);
-                if (mode !== 'train') {
-                    pts = capPoints(road, spanDeg * 0.0015);
-                } else {
-                    // Rail-like: keep only the big shape of the corridor, then round it off.
-                    // If rounding cuts across a bay, fall back to the road's own shape.
-                    const land = await getLand();
-                    const roadLite = capPoints(road, spanDeg * 0.004);
-                    const rounded = smooth(simplify(road, spanDeg * 0.02));
-                    pts = seaShare(land, rounded) <= seaShare(land, roadLite) ? rounded : roadLite;
+            let pts, source;
+            if (mode === 'ferry') {
+                pts = await seaSafeShape(from, to);
+                source = 'sea';
+            } else {
+                if (mode === 'train') {
+                    try {
+                        pts = capPoints(await railRoute(from, to, signal), spanDeg * 0.0012);
+                        source = 'rail';
+                    } catch (e) {
+                        if (signal?.aborted) throw e;
+                    }
                 }
-            } catch (e) {
-                if (signal?.aborted) throw e;
-                pts = await landSafeShape(from, to, mode);
+                if (!pts) {
+                    try {
+                        const road = await roadRoute(from, to, signal);
+                        if (mode !== 'train') {
+                            pts = capPoints(road, spanDeg * 0.0015);
+                            source = 'road';
+                        } else {
+                            // Rail-like: keep only the big shape of the corridor, then round it off.
+                            // If rounding cuts across a bay, fall back to the road's own shape.
+                            const land = await getLand();
+                            const roadLite = capPoints(road, spanDeg * 0.004);
+                            const rounded = smooth(simplify(road, spanDeg * 0.02));
+                            pts = seaShare(land, rounded) <= seaShare(land, roadLite) ? rounded : roadLite;
+                            source = 'road-corridor';
+                        }
+                    } catch (e) {
+                        if (signal?.aborted) throw e;
+                        pts = await landSafeShape(from, to, mode);
+                        source = 'drawn';
+                    }
+                }
             }
             // Always start and end exactly on the stops
-            return [[from.lng, from.lat], ...pts.slice(1, -1), [to.lng, to.lat]];
+            return { pts: [[from.lng, from.lat], ...pts.slice(1, -1), [to.lng, to.lat]], source };
         })();
         cache.set(key, job);
-        job.catch(() => cache.delete(key));
+        job.then((r) => { if (r?.source === 'drawn') cache.delete(key); }, () => cache.delete(key));
     }
     return cache.get(key);
 }

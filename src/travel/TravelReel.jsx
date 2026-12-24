@@ -564,6 +564,12 @@ const panelStyle = (T) => ({ background: T.panel, border: T.panelBorder, boxShad
 // Text drawn straight on the map gets a soft shadow on photographic and dark maps
 const onMapShadow = (T) => (T.text === '#f4f7fc' ? '0 2px 10px rgba(0, 0, 0, 0.65)' : 'none');
 const wide = (V) => V.size === 'w';
+// Kilometres travelled during a leg, from one whole number to the next, so the rolling
+// counter always comes to rest on whole digits
+const kmAlong = (seg, frame) => {
+    const a = Math.floor(seg.kmBefore), b = Math.floor(seg.kmBefore + seg.km);
+    return a + (b - a) * legProgress(seg, frame);
+};
 
 const TopBand = ({ title, timeline, frame }) => {
     const T = useReelTheme();
@@ -685,10 +691,10 @@ const StatsBand = ({ timeline, frame }) => {
     const { segments } = timeline;
     const seg = segments[segmentAt(segments, frame)];
     if (!d.stats || seg.type === 'intro' || seg.type === 'outro') return null;
-    let km = seg.kmBefore;
+    let km = Math.floor(seg.kmBefore);
     let mode = null;
     if (seg.type === 'leg') {
-        km += seg.km * legProgress(seg, frame);
+        km = kmAlong(seg, frame);
         mode = seg.mode;
     }
     const Icon = mode ? ICONS[mode] : null;
@@ -697,7 +703,7 @@ const StatsBand = ({ timeline, frame }) => {
         <div style={{ position: 'absolute', ...pos, display: 'flex', alignItems: 'center', fontFamily: FONT }}>
             <div style={{ ...panelStyle(T), borderRadius: 26, padding: '20px 30px' }}>
                 <div style={{ color: T.muted, fontSize: 26, fontWeight: 700, letterSpacing: 3 }}>TRAVELLED</div>
-                <div style={{ color: T.text, fontSize: 60, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}><RollingNumber value={km} suffix=" km" on={d.motion} /></div>
+                <div style={{ color: T.text, fontSize: 60, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}><RollingNumber value={km} suffix={"\u00a0km"} on={d.motion} /></div>
             </div>
             {Icon && (
                 <div style={{ ...panelStyle(T), borderRadius: 26, padding: '20px 30px', display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -790,7 +796,7 @@ const LegChip = ({ timeline, frame }) => {
     const local = frame - seg.start;
     const appear = clamp01(local / (d.motion ? 3 : 10)) * (1 - clamp01((frame - (seg.start + seg.dur - 6)) / 6));
     const slideIn = d.motion ? backOut(local / 8) : 1;
-    const km = seg.kmBefore + seg.km * legProgress(seg, frame);
+    const km = kmAlong(seg, frame);
     const throb = d.motion ? 1 + 0.12 * Math.abs(Math.sin(local * 0.45)) : 1;
     return (
         <div style={{ position: 'absolute', left: 50, top: 50, display: 'flex', alignItems: 'center', gap: 18, ...panelStyle(T), borderRadius: 26, padding: '18px 28px', opacity: appear, fontFamily: FONT, transform: `translateX(${((1 - slideIn) * -260).toFixed(1)}px)` }}>
@@ -799,7 +805,7 @@ const LegChip = ({ timeline, frame }) => {
                 <div style={{ color: T.muted, fontSize: 24, fontWeight: 700, letterSpacing: 2 }}>{MODES[seg.mode].label.toUpperCase()} TO</div>
                 <div style={{ color: T.text, ...fontStyle(d.font, 44) }}>{seg.to.name}</div>
             </div>
-            {d.stats && <div style={{ marginLeft: 12, color: T.text, fontSize: 34, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}><RollingNumber value={km} suffix=" km" on={d.motion} /></div>}
+            {d.stats && <div style={{ marginLeft: 12, color: T.text, fontSize: 34, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}><RollingNumber value={km} suffix={"\u00a0km"} on={d.motion} /></div>}
         </div>
     );
 };

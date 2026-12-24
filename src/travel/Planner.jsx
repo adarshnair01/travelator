@@ -580,6 +580,19 @@ export default function Planner({ trip, onReel, onHome, onPhotos }) {
                                     <Plus size={16} aria-hidden="true" /> Add a place we missed
                                 </button>
                             )}
+                            {trip.drawnLegs.length > 0 && (
+                                <p className="m-0 rounded-xl bg-[#fffaeb] px-3 py-2 text-xs text-[#93370d]">
+                                    {trip.drawnLegs.length === 1 ? '1 leg is' : `${trip.drawnLegs.length} legs are`} drawn as a curve: the route service didn&apos;t answer.{' '}
+                                    <button type="button" onClick={trip.retryRoutes} disabled={trip.retrying} className="font-bold text-sea underline disabled:opacity-60">
+                                        {trip.retrying ? 'Trying…' : 'Try again'}
+                                    </button>
+                                </p>
+                            )}
+                            {trip.roadTrains.length > 0 && (
+                                <p className="m-0 text-xs text-muted">
+                                    No rail line found for {trip.roadTrains.length === 1 ? '1 train leg' : `${trip.roadTrains.length} train legs`}, so {trip.roadTrains.length === 1 ? 'it follows' : 'they follow'} the road.
+                                </p>
+                            )}
                             <div className="flex items-center justify-between">
                                 <p aria-live="polite" className="m-0 min-h-[1rem] text-xs text-sea-deep">{trip.message}</p>
                                 <button type="button" onClick={trip.clearTrip} className="text-xs font-semibold text-muted hover:text-danger">Clear trip</button>
